@@ -6,7 +6,7 @@ Last reviewed 2026-12-15. This is the shared checklist for frontend, backend and
 
 - `[x]` means the item is complete and supported by evidence. `[ ]` means pending or unverified.
 - Update this file after each work session. Record the relevant files, test results or other evidence in the verification log before checking implementation items.
-- Prior design work is recorded from the earlier conversation. No application source or local design document was present in this workspace at the initial review.
+- Prior design work is recorded from the earlier conversation. The Next.js source was subsequently imported from the supplied ZIP.
 - Priorities are **P0** for foundations and core workflows, **P1** for integrations and operations, and **P2** for enhancements. The sequence is provisional.
 
 ## 1. Planning and design
@@ -23,7 +23,7 @@ Last reviewed 2026-12-15. This is the shared checklist for frontend, backend and
 
 ### P0 — Foundation and support workspace
 
-- [ ] Scaffold the web application and configure routing, linting, formatting and tests.
+- [ ] Complete web tooling, including linting. Next.js routing, formatting and tests are present.
 - [ ] Implement Raptee.HV theme tokens, responsive layouts, accessible controls and reusable components.
 - [ ] Build sign-in, session expiry and permission-aware navigation.
 - [ ] Build admin screens for users, roles and granular permissions.
@@ -104,3 +104,4 @@ Last reviewed 2026-12-15. This is the shared checklist for frontend, backend and
 | Date | Item | Evidence | Result |
 | --- | --- | --- | --- |
 | 2026-12-15 | Initial planning review | Prior Support System Guide conversation and workspace inspection | Planning captured; implementation unverified |
+| 2026-12-15 | Next.js source import | Supplied ZIP; `npm test`, `npm run check`, `npm run build` | Passed on Windows |
