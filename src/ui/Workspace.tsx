@@ -7,7 +7,8 @@ import CustomerContext from "./CustomerContext";
 import { Thread } from "./Thread";
 import { useInbox } from "./useInbox";
 import { api } from "./api";
-type Session = { actor: Actor | null; preview: boolean };
+import { SupportLogin, ManageAgents } from "./SupportLogin";
+type Session = { support?: boolean; actor: Actor | null; preview: boolean };
 export default function Workspace({
   surface,
   embedded = false,
@@ -15,13 +16,17 @@ export default function Workspace({
   surface: Role;
   embedded?: boolean;
 }) {
+  const [section, setSection] = useState<Section>("Inbox");
   const [session, setSession] = useState<Session | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   useEffect(() => {
+    const ended = () => setSession((s) => s && { ...s, actor: null });
+    window.addEventListener("support-session-ended", ended);
     api<Session>("session")
       .then(setSession)
       .catch((e) => setError(e.message));
+    return () => window.removeEventListener("support-session-ended", ended);
   }, []);
   async function login() {
     setBusy(true);
@@ -62,6 +67,11 @@ export default function Workspace({
           {active?.role === "agent" && session?.preview && (
             <span className="ws-demo">Demo data</span>
           )}
+          {active?.admin && (
+            <button onClick={() => setSection("Administration")}>
+              Manage access
+            </button>
+          )}
           {active && (
             <>
               <span className="avatar staff">{active.name.slice(0, 1)}</span>
@@ -72,7 +82,13 @@ export default function Workspace({
       </header>
       {error && <div role="alert">{error}</div>}
       {active ? (
-        <Inbox key={active.sub} actor={active} preview={!!session?.preview} />
+        <Inbox
+          section={section}
+          setSection={setSection}
+          key={active.sub}
+          actor={active}
+          preview={!!session?.preview}
+        />
       ) : (
         <div className="landing">
           <div className="entry">
@@ -95,6 +111,8 @@ export default function Workspace({
                   : "Sign in as test rider"}{" "}
                 →
               </button>
+            ) : session?.support ? (
+              <SupportLogin agent={surface === "agent"} key={surface} />
             ) : session ? (
               <a className="button" href={"/api/auth/start?surface=" + surface}>
                 Sign in with Raptee →
@@ -114,20 +132,26 @@ export default function Workspace({
     </>
   );
 }
-function Inbox({ actor, preview }: { actor: Actor; preview: boolean }) {
-  const [section, setSection] = useState<Section>("Inbox");
+function Inbox({
+  actor,
+  preview,
+  section,
+  setSection,
+}: {
+  actor: Actor;
+  preview: boolean;
+  section: Section;
+  setSection: (s: Section) => void;
+}) {
   const [selected, setSelected] = useState<string | null>(null),
     [tab, setTab] = useState("All"),
     [search, setSearch] = useState(""),
     [mobile, setMobile] = useState(false);
-  const [modal, setModal] = useState<"details" | "create" | "activity" | null>(
-      null,
-    ),
+  const [modal, setModal] = useState<"details" | "activity" | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const composerRef = useRef<{ insertDraft: (text: string) => void }>(null);
-  const dialog = useRef<HTMLDialogElement>(null),
-    createRequest = useRef({ body: "", subject: "", key: "" });
+  const dialog = useRef<HTMLDialogElement>(null);
   const {
       items,
       thread,
@@ -136,16 +160,54 @@ function Inbox({ actor, preview }: { actor: Actor; preview: boolean }) {
       refresh,
       offset,
       setOffset,
-    } = useInbox(selected),
+    } = useInbox(selected, actor.role),
     staff = actor.role === "agent";
   useEffect(() => {
     if (modal) dialog.current?.showModal();
     else dialog.current?.close();
   }, [modal]);
+  if (!staff)
+    return (
+      <main className="direct-chat thread-open">
+        <section className="thread">
+          {networkError && <div role="alert">{networkError}</div>}
+          {thread || (ready && !items.length) ? (
+            <Thread
+              item={
+                items[0] ??
+                thread?.item ?? {
+                  id: "",
+                  ref: "",
+                  customer: "",
+                  subject: "",
+                  category: "",
+                  channel: "",
+                  owner: null,
+                  status: "New",
+                  version: 0,
+                  updated_at: "",
+                }
+              }
+              messages={thread?.messages ?? []}
+              role="rider"
+              refresh={refresh}
+              composerRef={composerRef}
+              action={() => {}}
+              busyAction={false}
+              activity={() => {}}
+              back={() => {}}
+              details={() => {}}
+            />
+          ) : (
+            <p className="empty">Loading chat…</p>
+          )}
+        </section>
+      </main>
+    );
   const visible = items.filter(
     (c) =>
       (tab === "All" || (tab === "Mine" ? c.owner === actor.name : !c.owner)) &&
-      [c.ref, c.subject, c.customer]
+      [c.ref, c.subject, c.customer, c.latest]
         .join(" ")
         .toLowerCase()
         .includes(search.toLowerCase()),
@@ -165,37 +227,6 @@ function Inbox({ actor, preview }: { actor: Actor; preview: boolean }) {
     } catch (e) {
       setError((e as Error).message);
       refresh();
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function create(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const data = new FormData(e.currentTarget),
-      subject = String(data.get("subject")).trim(),
-      body = String(data.get("body")).trim();
-    if (!subject || !body) return;
-    setBusy(true);
-    setError("");
-    if (
-      createRequest.current.subject !== subject ||
-      createRequest.current.body !== body
-    )
-      createRequest.current = { subject, body, key: crypto.randomUUID() };
-    try {
-      const { id } = await api<{ id: string }>(
-        "conversations",
-        "POST",
-        createRequest.current,
-      );
-      createRequest.current.key = "";
-      createRequest.current.body = "";
-      setSelected(id);
-      setMobile(true);
-      setModal(null);
-      refresh();
-    } catch (e) {
-      setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -309,42 +340,50 @@ function Inbox({ actor, preview }: { actor: Actor; preview: boolean }) {
         ].join(" ")}
       >
         {staff && <AgentNavigation section={section} choose={setSection} />}
-        {staff && section !== "Inbox" && (
-          <SectionPanel
-            key={section}
-            section={section}
-            items={items}
-            ticket={thread?.item}
-            messages={thread?.messages ?? []}
-            select={setSelected}
-            go={setSection}
-            insert={(text) => {
-              setSection("Inbox");
-              setMobile(true);
-              composerRef.current?.insertDraft(text);
-            }}
-            preview={preview}
-            open={(id) => {
-              setSelected(id);
-              setMobile(true);
-              setSection("Inbox");
-            }}
-          />
+        {section === "Administration" && !preview ? (
+          <section className="section-page ws-page">
+            {actor.admin ? (
+              <ManageAgents />
+            ) : (
+              <p>Only administrators can manage access.</p>
+            )}
+          </section>
+        ) : (
+          staff &&
+          section !== "Inbox" && (
+            <SectionPanel
+              key={section}
+              section={section}
+              items={items}
+              ticket={thread?.item}
+              messages={thread?.messages ?? []}
+              select={setSelected}
+              go={setSection}
+              insert={(text) => {
+                setSection("Inbox");
+                setMobile(true);
+                composerRef.current?.insertDraft(text);
+              }}
+              preview={preview}
+              open={(id) => {
+                setSelected(id);
+                setMobile(true);
+                setSection("Inbox");
+              }}
+            />
+          )
         )}
         <aside id="queue">
           <div className="title">
             <div className="eyebrow">
               {staff ? "SUPPORT WORKSPACE" : "RIDER SUPPORT"}
             </div>
-            <h1>{staff ? "Inbox" : "My cases"}</h1>
-            {!staff && (
-              <button
-                className="primary wide"
-                onClick={() => setModal("create")}
-              >
-                Start a case
-              </button>
-            )}
+            <h1>
+              Inbox{" "}
+              {items[0]?.total_unread ? (
+                <span className="unread">{items[0].total_unread}</span>
+              ) : null}
+            </h1>
           </div>
           <label className="search">
             <input
@@ -388,10 +427,38 @@ function Inbox({ actor, preview }: { actor: Actor; preview: boolean }) {
                     .join("")}
                 </span>
                 <span className="body">
-                  <strong>{staff ? c.customer : c.subject}</strong>
-                  <small>{staff ? c.subject : c.ref}</small>
+                  <strong>
+                    {c.customer}{" "}
+                    {c.unread ? (
+                      <span className="unread">{c.unread}</span>
+                    ) : null}
+                  </strong>
+                  <small className="preview-line">
+                    {c.last_kind === "agent" && (
+                      <span
+                        className={"ticks " + (c.last_read ? "Read" : "")}
+                        title={
+                          c.last_read
+                            ? "Read"
+                            : c.last_delivered
+                              ? "Delivered"
+                              : "Sent"
+                        }
+                      >
+                        {c.last_delivered ? "✓✓" : "✓"}{" "}
+                      </span>
+                    )}
+                    {c.latest || c.subject}
+                  </small>
                   <em>
-                    {c.channel} · {c.status}
+                    {c.last_time &&
+                      new Date(c.last_time).toLocaleString(undefined, {
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}{" "}
+                    · {c.status}
                   </em>
                 </span>
               </button>
@@ -451,11 +518,7 @@ function Inbox({ actor, preview }: { actor: Actor; preview: boolean }) {
         <div id="panel">
           <div className="dialog-head">
             <h2>
-              {modal === "create"
-                ? "New support case"
-                : modal === "activity"
-                  ? "Ticket & activity"
-                  : "Case information"}
+              {modal === "activity" ? "Ticket & activity" : "Case information"}
             </h2>
             <button aria-label="Close" onClick={() => setModal(null)}>
               ×
@@ -479,26 +542,6 @@ function Inbox({ actor, preview }: { actor: Actor; preview: boolean }) {
                 ))}
               </ol>
             </>
-          )}
-          {modal === "create" && (
-            <form className="new-case" onSubmit={create}>
-              <label>
-                Subject
-                <input name="subject" required maxLength={100} />
-              </label>
-              <label>
-                Message
-                <textarea
-                  name="body"
-                  required
-                  maxLength={4000}
-                  className="rider-input"
-                />
-              </label>
-              <button className="primary" disabled={busy}>
-                Start chat
-              </button>
-            </form>
           )}
           {error && <p role="alert">{error}</p>}
         </div>

@@ -15,11 +15,15 @@ export const GET = (req: Request) =>
   );
 export const POST = (req: Request) =>
   handle(async () => {
-    sameOrigin(req);
+    if (
+      process.env.AUTH_MODE !== "support" ||
+      !req.headers.get("authorization")
+    )
+      sameOrigin(req);
     const a = await actor();
     const v = z
       .object({
-        subject: z.string().trim().min(1).max(100),
+        subject: z.string().trim().min(1).max(100).default("Support"),
         body: z.string().trim().min(1).max(4000),
         key: z.uuid(),
       })

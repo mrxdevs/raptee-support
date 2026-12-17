@@ -8,15 +8,24 @@ import {
   readToken,
   writeToken,
   signIn,
+  sessionName,
 } from "@/src/auth/session";
 import { ApiError, seedPreview } from "@/src/chat/service";
 export const GET = () =>
   handle(async () => {
     try {
-      return { actor: await actor(), preview: preview() };
+      return {
+        actor: await actor(),
+        support: process.env.AUTH_MODE === "support",
+        preview: preview(),
+      };
     } catch (e) {
       if (e instanceof ApiError && e.status === 401)
-        return { actor: null, preview: preview() };
+        return {
+          actor: null,
+          support: process.env.AUTH_MODE === "support",
+          preview: preview(),
+        };
       throw e;
     }
   });
@@ -42,6 +51,10 @@ export const POST = (req: Request) =>
 export const DELETE = (req: Request) =>
   handle(async () => {
     sameOrigin(req);
-    (await cookies()).delete("raptee-session");
+    const surface = req.headers.get("x-support-surface");
+    const legacy = await readToken("raptee-session");
+    const jar = await cookies();
+    if (!surface || legacy?.role === surface) jar.delete("raptee-session");
+    if (surface || !legacy) jar.delete(sessionName(surface));
     return { ok: true };
   });

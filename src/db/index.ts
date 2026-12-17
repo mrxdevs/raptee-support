@@ -69,6 +69,28 @@ async function connect(): Promise<Store> {
     if (process.env.DATABASE_URL)
       await q.query("SELECT pg_advisory_xact_lock(741206)");
     for (const sql of schema) await q.query(sql);
+    await q.query("ALTER TABLE messages ADD COLUMN IF NOT EXISTS channel text");
+    await q.query(
+      "ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to uuid REFERENCES messages(id), ADD COLUMN IF NOT EXISTS delivered_at timestamptz, ADD COLUMN IF NOT EXISTS read_at timestamptz",
+    );
+    if (process.env.AUTH_MODE === "support") {
+      await q.query(
+        "CREATE TABLE IF NOT EXISTS support_agents(id uuid PRIMARY KEY,email text UNIQUE NOT NULL,name text NOT NULL,admin boolean NOT NULL DEFAULT false,active boolean NOT NULL DEFAULT true,revision integer NOT NULL DEFAULT 1)",
+      );
+      await q.query(
+        "CREATE TABLE IF NOT EXISTS support_domains(domain text PRIMARY KEY)",
+      );
+      await q.query(
+        "CREATE TABLE IF NOT EXISTS support_codes(id uuid PRIMARY KEY,target text NOT NULL,digest text NOT NULL,attempts integer NOT NULL DEFAULT 0,used boolean NOT NULL DEFAULT false,created_at timestamptz DEFAULT now())",
+      );
+      const seeded = await q.query(
+        "INSERT INTO support_agents(id,email,name,admin) VALUES(gen_random_uuid(),'amjadali@raptee.com','Amjad Ali',true) ON CONFLICT(email) DO NOTHING RETURNING id",
+      );
+      if (seeded.rows.length)
+        await q.query(
+          "INSERT INTO support_domains VALUES('raptee.com') ON CONFLICT DO NOTHING",
+        );
+    }
   });
   return store;
 }

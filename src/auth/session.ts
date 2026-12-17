@@ -1,9 +1,15 @@
+import { headers } from "next/headers";
+import { enabled, staff } from "./access";
+import { mobile } from "./mobile";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { z } from "zod";
 import { ApiError } from "../chat/service";
 import type { Actor } from "../chat/types";
 const actorSchema = z.object({
+  channel: z.enum(["App", "Web"]).optional(),
+  email: z.string().optional(),
+  revision: z.number().optional(),
   tenant: z.string(),
   sub: z.string(),
   name: z.string(),
@@ -49,9 +55,53 @@ export async function readToken(name: string) {
     return null;
   }
 }
-export async function actor(): Promise<Actor> {
-  const who = actorSchema.safeParse(await readToken("raptee-session"));
+export function sessionName(surface: string | null) {
+  return enabled()
+    ? "raptee-session-" + (surface === "rider" ? "rider" : "agent")
+    : "raptee-session";
+}
+export async function actor(surface?: string): Promise<Actor> {
+  const auth = (await headers()).get("authorization");
+  if (auth && enabled()) return (await mobile(auth)).actor;
+  const h = await headers();
+  const ref = h.get("referer");
+  const riderPage =
+    ref &&
+    /^\/(rider|widget)(\/|$)/.test(
+      new URL(ref, "https://invalid.local").pathname,
+    );
+  const selected = riderPage
+    ? "rider"
+    : (surface ?? h.get("x-support-surface"));
+  // During rollout, legacy tabs send no surface and keep their original signed role.
+  const legacy = "raptee-session";
+  const name = sessionName(selected);
+  const payload =
+    enabled() && !selected
+      ? ((await readToken(legacy)) ?? (await readToken(name)))
+      : (await cookies()).has(name)
+        ? await readToken(name)
+        : await readToken(legacy);
+  const who = actorSchema.safeParse(payload);
   if (!who.success) throw new ApiError(401, "Sign in to continue");
+  if (enabled()) {
+    const a = who.data;
+    const denied = new ApiError(401, "Sign in again");
+    if (selected && a.role !== selected) throw denied;
+    if (a.channel !== "Web" || a.tenant !== "raptee") throw denied;
+    if (a.role === "agent") {
+      const current = a.email && (await staff(a.email));
+      if (
+        !current ||
+        a.sub !== "staff:" + current.id ||
+        a.revision !== current.revision
+      )
+        throw denied;
+      return { ...a, admin: current.admin, name: current.name };
+    }
+    if (!/^dms:\d+$/.test(a.sub)) throw denied;
+  } else if (who.data.channel) throw new ApiError(401, "Sign in again");
   return who.data;
 }
-export const signIn = (a: Actor) => writeToken("raptee-session", a, 8 * 3600);
+export const signIn = (a: Actor) =>
+  writeToken(sessionName(a.role), a, 8 * 3600);

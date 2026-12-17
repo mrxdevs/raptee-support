@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
+  acknowledge,
   createCase,
   history,
   list,
@@ -40,7 +41,7 @@ test("durable chat contract and role boundaries", async () => {
     send(agent, id, "Checking", false, replyKey),
   ]);
   await send(agent, id, "Internal only", true, randomUUID());
-  assert.equal((await history(agent, id, 0)).messages.length, 3);
+  assert.equal((await history(agent, id, 0, true)).messages.length, 3);
   assert.deepEqual(
     (await history(rider, id, 0)).messages.map((m) => m.body),
     ["Please help", "Checking"],
@@ -58,7 +59,7 @@ test("durable chat contract and role boundaries", async () => {
     send(rider, id, "hidden", true, randomUUID()),
     /Staff access/,
   );
-  let c = (await history(agent, id, 0)).item;
+  let c = (await history(agent, id, 0, true)).item;
   await assert.rejects(
     transition(agent, id, "resolve", c.version - 1),
     /changed/,
@@ -70,4 +71,57 @@ test("durable chat contract and role boundaries", async () => {
   c = (await history(rider, id, 0)).item;
   await transition(rider, id, "reopen", c.version);
   assert.equal((await history(rider, id, 0)).item.status, "In progress");
+});
+
+test("one timeline, private notes, quotes and role receipts", async () => {
+  const r = { ...rider, channel: "Web" as const, tenant: "shared" },
+    a = { ...agent, tenant: r.tenant };
+  const id = await createCase(r, "Support", "Hello", randomUUID());
+  assert.equal(
+    await createCase({ ...r, channel: "App" }, "Other", "Again", randomUUID()),
+    id,
+  );
+  const [inbox] = await list(a);
+  assert.equal(inbox.unread, 2);
+  assert.equal(inbox.latest, "Again");
+  const first = (await history(a, id, 0, true)).messages[0];
+  await acknowledge(r, id, [first.id], true);
+  assert.equal((await list(a))[0].unread, 2);
+  await acknowledge(a, id, [first.id], false);
+  assert.ok((await history(r, id, 0)).messages[0].delivered_at);
+  await acknowledge(a, id, [first.id], true);
+  assert.equal((await list(a))[0].unread, 1);
+  await send(a, id, "team", true, randomUUID());
+  assert.equal((await history(a, id, 0)).messages.length, 2);
+  assert.equal((await history(r, id, 0, true)).messages.length, 2);
+  const note = (await history(a, id, 0, true)).messages[2];
+  await assert.rejects(
+    send(r, id, "quote", false, randomUUID(), note.id),
+    /Reply unavailable/,
+  );
+  await send(a, id, "Answer", false, randomUUID(), first.id);
+  const visible = (await history(r, id, 0)).messages;
+  assert.equal(visible.length, 3);
+  assert.equal(visible[2].reply_to, first.id);
+  assert.equal((await history(r, id, 2)).messages[0].quote?.body, "Hello");
+  await send(r, id, "thanks", false, randomUUID(), visible[2].id);
+  assert.equal(
+    (await history(a, id, 0, true)).messages.at(-1)?.reply_to,
+    visible[2].id,
+  );
+  assert.equal((await list(a))[0].latest, "thanks");
+  const last = (await history(a, id, 0, true)).messages.at(-1)!;
+  assert.equal(last.quote?.body, "Answer");
+  assert.equal((await list(a))[0].unread, 2);
+  await acknowledge(a, id, [last.id], true);
+  assert.equal((await list(a))[0].unread, 0);
+  const sync = await history(r, id, 4);
+  assert.ok(
+    sync.receipts.some(
+      (row) => row.id === last.id && row.read_at && row.delivered_at,
+    ),
+  );
+  await send(r, id, "Later", false, randomUUID());
+  await acknowledge(a, id, [last.id], true);
+  assert.equal((await list(a))[0].unread, 1);
 });

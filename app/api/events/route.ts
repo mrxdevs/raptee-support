@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   let a;
   try {
-    a = await actor();
+    a = await actor(new URL(req.url).searchParams.get("surface") ?? undefined);
   } catch (e) {
     return new Response(null, {
       status: e instanceof ApiError ? e.status : 500,

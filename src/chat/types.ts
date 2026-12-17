@@ -1,7 +1,24 @@
 export type Role = "agent" | "rider";
-export type Actor = { tenant: string; sub: string; name: string; role: Role };
+export type Actor = {
+  tenant: string;
+  sub: string;
+  name: string;
+  role: Role;
+  channel?: "App" | "Web";
+  email?: string;
+  admin?: boolean;
+  revision?: number;
+};
 export type Ticket = {
   id: string;
+  last_kind?: Role;
+  last_time?: string;
+  last_delivered?: string | null;
+  last_read?: string | null;
+  pending?: string[] | null;
+  unread?: number;
+  latest?: string;
+  total_unread?: number;
   ref: string;
   subject: string;
   customer: string;
@@ -14,6 +31,11 @@ export type Ticket = {
 };
 export type Message = {
   id: string;
+  channel?: string | null;
+  quote?: { id: string; kind: Role; author: string; body: string } | null;
+  reply_to?: string | null;
+  delivered_at?: string | null;
+  read_at?: string | null;
   seq: number;
   kind: "rider" | "agent" | "note";
   author: string;
