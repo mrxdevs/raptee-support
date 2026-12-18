@@ -2,7 +2,9 @@ import { ApiError } from "../chat/service";
 import { ZodError } from "zod";
 export async function handle(fn: () => Promise<unknown>) {
   try {
-    return Response.json(await fn(), {
+    const result = await fn();
+    if (result instanceof Response) return result;
+    return Response.json(result, {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch (e) {

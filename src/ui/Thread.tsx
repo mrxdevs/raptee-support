@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Message, Ticket, Role } from "../chat/types";
+import { ChatMedia, useMediaDraft } from "./ChatMedia";
 import { api } from "./api";
 export function Thread({
   item,
@@ -26,6 +27,7 @@ export function Thread({
 }) {
   if (role === "rider")
     messages = messages.filter((m) => m.kind === "agent" || m.kind === "rider");
+  const media = useMediaDraft(item);
   const [note, setNote] = useState(false),
     [drafts, setDrafts] = useState({ reply: "", note: "" }),
     [busy, setBusy] = useState(false),
@@ -58,6 +60,7 @@ export function Thread({
   );
   const end = useRef<HTMLDivElement>(null),
     request = useRef({
+      fingerprint: "",
       body: "",
       note: false,
       key: "",
@@ -136,30 +139,52 @@ export function Thread({
   }, [messages, item.id, staff, refresh]);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!body.trim() || busy) return;
+    const attached = !note && !!media.mode;
+    if (busy || (attached ? !media.canSend : !body.trim())) return;
+    if (attached && media.mode !== "location" && body.trim().length > 500) {
+      setError("Captions can contain up to 500 characters.");
+      return;
+    }
     setBusy(true);
     setError("");
-    const replyTo = note ? undefined : quote?.id;
-    if (
-      request.current.replyTo !== replyTo ||
-      request.current.body !== body ||
-      request.current.note !== note
-    )
-      request.current = { body, note, replyTo, key: crypto.randomUUID() };
     try {
+      const content = attached ? await media.prepare(body) : undefined;
+      const fingerprint = JSON.stringify(content ?? null);
+      const replyTo = note ? undefined : quote?.id;
+      if (
+        request.current.fingerprint !== fingerprint ||
+        request.current.replyTo !== replyTo ||
+        request.current.body !== body ||
+        request.current.note !== note
+      )
+        request.current = {
+          fingerprint,
+          body,
+          note,
+          replyTo,
+          key: crypto.randomUUID(),
+        };
       await api(
         item.id ? "conversations/" + item.id : "conversations",
         "POST",
         {
-          ...request.current,
+          key: request.current.key,
+          replyTo,
+          note,
+          ...(content ? { content } : { body }),
           ...(!item.id ? { vin_no: item.vin_no ?? null } : {}),
           type: "message",
         },
       );
-      if (!note) setQuote(null);
+      if (!note) {
+        setQuote(null);
+        media.clear();
+      }
       request.current.key = "";
+      request.current.fingerprint = "";
       request.current.body = "";
-      setDrafts((d) => ({ ...d, [mode]: "" }));
+      if (!attached || media.mode !== "location")
+        setDrafts((d) => ({ ...d, [mode]: "" }));
       refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -279,7 +304,13 @@ export function Thread({
                     {parent.body.slice(0, 140)}
                   </button>
                 )}
-                {m.body}
+                {m.expired ? (
+                  "Attachment expired"
+                ) : m.content ? (
+                  <ChatMedia content={m.content} message={m.id} />
+                ) : (
+                  m.body
+                )}
               </div>
               <div className="time">
                 {new Date(m.created_at).toLocaleString(undefined, {
@@ -322,6 +353,7 @@ export function Thread({
                 type="button"
                 aria-pressed={note === n}
                 className={note === n ? "active" : ""}
+                disabled={busy || !!media.mode}
                 onClick={() => setNote(n)}
               >
                 {n
@@ -347,17 +379,36 @@ export function Thread({
             {quote.body.slice(0, 120)}
           </div>
         )}
+        {!note && media.controls(busy)}
         <textarea
           ref={input}
           aria-label="Message"
-          maxLength={4000}
+          hidden={!note && media.mode === "location"}
+          maxLength={!note && media.mode ? 500 : 4000}
           disabled={busy}
-          placeholder={note ? "Write a private team note…" : "Write a message…"}
+          placeholder={
+            note
+              ? "Write a private team note…"
+              : media.mode
+                ? "Add a caption…"
+                : "Write a message…"
+          }
           value={body}
           onChange={(e) => setDrafts({ ...drafts, [mode]: e.target.value })}
         />
         {error && <p role="alert">{error}</p>}
         <div className="compose-actions">
+          {!note && !media.mode && (
+            <button
+              type="button"
+              aria-expanded={media.menu}
+              className="attach-open"
+              disabled={busy}
+              onClick={media.toggle}
+            >
+              ＋ Attach
+            </button>
+          )}
           {staff && !note ? (
             <button type="button" onClick={() => setQuick(!quick)}>
               Quick replies
@@ -365,8 +416,13 @@ export function Thread({
           ) : (
             <span />
           )}
-          <button disabled={busy || !body.trim()} className="primary">
-            {note ? "Save note" : "Send message ↑"}
+          <button
+            disabled={
+              busy || (!note && media.mode ? !media.canSend : !body.trim())
+            }
+            className="primary"
+          >
+            {note ? "Save note" : media.mode ? "Send ↑" : "Send message ↑"}
           </button>
         </div>
         {quick && !note && (

@@ -1,3 +1,4 @@
+import { messageFields, validMessage } from "@/src/chat/content";
 import { z } from "zod";
 import { actor } from "@/src/auth/session";
 import { handle, sameOrigin } from "@/src/auth/http";
@@ -27,13 +28,14 @@ export const POST = (req: Request, ctx: Ctx) =>
       id = z.uuid().parse((await ctx.params).id);
     const cmd = z
       .discriminatedUnion("type", [
-        z.object({
-          type: z.literal("message"),
-          body: z.string().trim().min(1).max(4000),
-          note: z.boolean(),
-          replyTo: z.uuid().optional(),
-          key: z.uuid(),
-        }),
+        z
+          .object({
+            type: z.literal("message"),
+            ...messageFields,
+            note: z.boolean(),
+            replyTo: z.uuid().optional(),
+          })
+          .refine(validMessage),
         z.object({
           type: z.literal("receipt"),
           ids: z.array(z.uuid()).min(1).max(100),
@@ -47,7 +49,15 @@ export const POST = (req: Request, ctx: Ctx) =>
       ])
       .parse(await req.json());
     if (cmd.type === "message")
-      await send(a, id, cmd.body, cmd.note, cmd.key, cmd.replyTo);
+      await send(
+        a,
+        id,
+        cmd.body ?? "",
+        cmd.note,
+        cmd.key,
+        cmd.replyTo,
+        cmd.content,
+      );
     else if (cmd.type === "receipt")
       await acknowledge(a, id, cmd.ids, cmd.read);
     else await transition(a, id, cmd.action, cmd.version);

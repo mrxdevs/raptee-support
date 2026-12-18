@@ -97,11 +97,11 @@ Authenticate WSS upgrades with the session cookie and allowed browser Origin. Fo
 |---|---|
 | Text and emoji | UTF-8 plain text, escaped on render. Emoji reactions can later use a separate unique message, user and emoji tuple |
 | Image and video | Attachment IDs and optional caption. Start with JPEG, PNG, WebP up to 10 MB and MP4 up to 50 MB. Confirm mobile codecs before launch |
-| Location | Explicit one-time share with latitude, longitude, accuracy and capture time. Validate ranges, offer a preview and apply a defined deletion period |
+| Location | Explicit one-time share with latitude, longitude, accuracy and capture time. Validate ranges, offer a preview and retain indefinitely by default. Only newly sent pins inherit an optional configured expiry |
 | Rating and feedback | Server-issued prompt with version, allowed values and expiry. Rider submits 1–5 and optional comment. Link to case and resolution. Track unanswered separately from low scores |
 | Other widgets | Allowlisted versioned types for quick replies, service booking requests or resolution confirmation. Validate actions against current state. Render a text fallback for older clients. Never execute supplied HTML |
 
-For media, authorize a case-bound intent, generate a random quarantine key and issue a short-lived signed upload. Validate actual bytes, type and size, scan, strip sensitive metadata where appropriate and publish a separate immutable clean object. Bind the verified version to the message. Reject cross-case reuse. Reauthorize each download before issuing a short-lived URL. Expire orphan uploads and delete derived files with originals.
+See [media setup and retention](media-operations.md) for the current implementation. For media, authorize a case-bound intent, generate a random quarantine key and issue a short-lived signed upload. Validate actual bytes, type and size, scan, strip sensitive metadata where appropriate and publish a separate immutable clean object. Bind the verified version to the message. Reject cross-case reuse. Reauthorize each download before issuing a short-lived URL. Expire orphan uploads and delete derived files with originals.
 
 ## Delivery plan and acceptance criteria
 

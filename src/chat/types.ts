@@ -41,6 +41,8 @@ export type Ticket = {
   updated_at: string;
 };
 export type Message = {
+  content?: import("./content").Content | null;
+  expired?: boolean;
   id: string;
   channel?: string | null;
   quote?: { id: string; kind: Role; author: string; body: string } | null;

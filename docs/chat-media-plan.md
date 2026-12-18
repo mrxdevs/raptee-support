@@ -1,6 +1,6 @@
 # Raptee Support · Location and media sharing
 
-**Proposal for review.** No uploads, location collection, AWS resources or deletion schedules are enabled by this plan. The limits below are product defaults to test, not AWS limits.
+**Retention decision.** Keep all sent photos, videos, audio, captions and shared locations indefinitely by default. Temporary upload credentials and abandoned files have independent lifetimes. This document describes the design target. See [implementation and rollout](media-operations.md) for current behaviour and required AWS configuration.
 
 ## What a rider sees
 
@@ -38,9 +38,9 @@ Use the existing AWS Mumbai staging environment initially. Separate staging and 
 | --- | --- | --- |
 | Browser memory | Draft previews and recording buffers | Clear on cancel, send, sign-out or account switch |
 | Private S3 quarantine | Original upload at a random object key, pinned to a specific uploaded version | Delete after processing or rejection. Sweep abandoned uploads and noncurrent versions within 24 hours |
-| Private S3 clean media | Sanitized full-size image and thumbnail, normalized video and poster, or playable audio and waveform | Expire 90 days after send. Delete unclaimed clean objects within 24 hours |
-| RDS PostgreSQL | Message references, attachment IDs, scope, order, processing status, size, media type, dimensions, duration and expiry | Retain a minimal expired-message record. Remove file captions and storage references at media expiry |
-| Restricted PostgreSQL location row | Message ID, encrypted title and coordinates, accuracy, capture time, source and expiry | Expire after 24 hours or earlier when removed. Do not persist the map image |
+| Private S3 clean media | Sanitized full-size image and thumbnail, normalized video and poster, or playable audio and waveform | Keep sent objects indefinitely. Sweep unclaimed clean objects after 24 hours |
+| RDS PostgreSQL | Message references, attachment IDs, scope, order, processing status, size, media type, dimensions, duration and expiry | No default expiry. If later enabled, retain a placeholder and remove expired content |
+| Encrypted PostgreSQL message content | Message ID, encrypted title and coordinates, accuracy, capture time, source and expiry | Keep sent locations indefinitely. Do not persist the map image |
 
 Keep file bytes out of PostgreSQL and ECS container storage. Use separate private buckets, public access blocked, encryption at rest and least-privilege roles. Do not place phone numbers, VINs, coordinates or original file names in S3 keys. Audit access by opaque identity and message IDs. Exclude precise location, URLs, tokens and file bodies from logs. Define backup retention and deletion on restore before rollout. A downloaded copy cannot be recalled.
 
@@ -51,11 +51,11 @@ Keep file bytes out of PostgreSQL and ECS container storage. Use separate privat
 3. **Process.** S3 events feed SQS and a separate restricted worker. Deduplicate by intent and object version. Check file signatures, decode with resource limits, enforce dimensions and duration, scan for malware, normalize orientation and strip metadata including GPS. Generate a small thumbnail, an MP4 playback copy and poster, or an audio playback copy and waveform as appropriate. Publish only validated derivatives. Failed scans and timeouts stay private. Retry transient failures and alert on a dead-letter queue.
 4. **Publish.** Add a content type separate from the existing sender kind. Extend the create and reply routes with a validated choice of text, location or ordered attachment IDs. Accept media without a text body. Store a generic fallback like **3 photos** or **Location shared** for older clients. Store sensitive content separately. Enforce sender, scope, expiry and single-use binding inside the message transaction. Identical retries reuse the message. Changed payloads with the same key return a conflict.
 5. **Preview.** History returns authorized attachment descriptors. Lazy-load thumbnails. On tap reauthorize and issue a short-lived read link, initially 60 seconds. Refresh on authorized seek or reconnect. [S3 signed URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html) can be reused until expiry. If immediate revocation is required, proxy authenticated range reads. Use an authenticated, non-cacheable endpoint for location. Quotes, notifications, inbox summaries and SSE must never contain coordinates, titles, signed links or raw attachments.
-6. **Expire.** Enforce expiry on reads even if deletion jobs lag. Clear active players and cached previews on logout, access loss or expiry. Purge originals, derivatives, versions and sensitive fields with a retryable job. Show **Location expired** or **Media expired** in the original message position. Check cleanup against [OWASP upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) and review retention with support operations before launch.
+6. **Optional future expiry.** Enforce expiry on reads even if deletion jobs lag. Clear active players and cached previews on logout, access loss or expiry. Purge originals, derivatives, versions and sensitive fields with a retryable job. Show **Location expired** or **Media expired** in the original message position. Check cleanup against [OWASP upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) and review retention with support operations before launch.
 
 ## Release order and checks
 
 1. Add the content contract, first-message binding, access checks and expiry handling. Launch the titled location card and photos first behind separate feature flags.
 2. Add audio recording, playback and permission fallbacks. Add video last after measuring transcode time, mobile data use and playback compatibility.
 3. Test in a 320 px rider view, the 480 px popup, desktop agent inbox, Android Chrome and iOS Safari. Cover denied permissions, slow networks, background interruptions, duplicate events, forged file types, exact limits and one byte or second over, failed scans, revoked grants mid-upload, expired links, quote privacy and two users on one VIN.
-4. Track upload failures by reason, processing delay, storage, download traffic, map renders and deletion backlog. At 100 uploads/day averaging 5 MB for 90 days, steady-state clean media is about 45 GB before previews, additional copies, quarantine and backups. Measure real usage before committing to quotas.
+4. Track upload failures by reason, processing delay, storage, download traffic, map renders and deletion backlog. At 100 uploads/day averaging 5 MB, storage grows by about 15 GB every 30 days before previews, additional copies, quarantine and backups. Measure real usage before committing to quotas.

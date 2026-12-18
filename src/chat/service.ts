@@ -1,3 +1,11 @@
+import { type Content, summary } from "./content";
+import {
+  encodeContent,
+  decodeContent,
+  sameContent,
+  linkUploads,
+  retentionDays,
+} from "./attachments";
 import { randomUUID } from "node:crypto";
 import { db, type Query } from "../db";
 import type { Actor, Ticket, Message } from "./types";
@@ -11,7 +19,7 @@ export class ApiError extends Error {
 }
 const fields =
   "id, cs_id, vin_no, (SELECT ca.user_type FROM customer_assets ca WHERE ca.cs_id=t.cs_id AND ca.vin_no=t.vin_no) AS user_type, 'RAP-SUP-'||lpad(ref::text,greatest(4,length(ref::text)), '0') AS ref, subject, customer, category, channel, status, owner, version, updated_at";
-async function ticket(q: Query, a: Actor, id: string, lock = false) {
+export async function ticket(q: Query, a: Actor, id: string, lock = false) {
   const r = await q.query<Ticket>(
     "SELECT " +
       fields +
@@ -67,7 +75,7 @@ export async function history(
   const rows = await q.query<Message>(
     `WITH timeline AS (
        SELECT id,row_number() OVER(ORDER BY created_at,seq,id)::int AS seq,
-         kind,author,body,channel,created_at,reply_to,delivered_at,read_at
+         kind,author,body,channel,created_at,reply_to,delivered_at,read_at,CASE WHEN expires_at IS NULL OR expires_at>now() THEN content END AS content,coalesce(expires_at<=now(),false) AS expired
        FROM messages WHERE case_id IN (${scope})
          AND (kind IN ('agent','rider') OR ($2 AND kind='note'))
      )
@@ -86,7 +94,14 @@ export async function history(
         )
       ).rows
     : [];
-  return { item, messages: rows.rows, receipts };
+  return {
+    item,
+    messages: rows.rows.map((m) => ({
+      ...m,
+      content: decodeContent(m.content, m.id),
+    })),
+    receipts,
+  };
 }
 export async function acknowledge(
   a: Actor,
@@ -113,11 +128,13 @@ async function insert(
   kind: string,
   key: string,
   replyTo?: string,
+  content?: Content,
 ) {
+  const messageId = randomUUID();
   await q.query(
-    "INSERT INTO messages(id,case_id,seq,kind,author,sender,body,request_key,channel,reply_to) SELECT $1,$2,coalesce(max(seq),0)+1,$3,$4,$5,$6,$7,$8,$9 FROM messages WHERE case_id=$2",
+    "INSERT INTO messages(id,case_id,seq,kind,author,sender,body,request_key,channel,reply_to,content,expires_at) SELECT $1,$2,coalesce(max(seq),0)+1,$3,$4,$5,$6,$7,$8,$9,$10,now()+($11::int * interval '1 day') FROM messages WHERE case_id=$2",
     [
-      randomUUID(),
+      messageId,
       id,
       kind,
       a.name,
@@ -126,8 +143,11 @@ async function insert(
       key,
       a.channel ?? null,
       replyTo ?? null,
+      content ? encodeContent(content, messageId) : null,
+      content ? retentionDays(content) : null,
     ],
   );
+  if (content) await linkUploads(q, a, id, messageId, content);
 }
 export async function createCase(
   a: Actor,
@@ -135,7 +155,9 @@ export async function createCase(
   body: string,
   key: string,
   vin: string | null = null,
+  content?: Content,
 ) {
+  if (content) body = summary(content);
   if (vin !== null && (!a.cs_id || !a.devices?.some((d) => d.vin_no === vin)))
     throw new ApiError(403, "Vehicle access required");
   if (a.role !== "rider") throw new ApiError(403, "Rider access required");
@@ -155,7 +177,7 @@ export async function createCase(
     );
     if (root.rows.length) {
       const id = root.rows[0].id;
-      await append(q, a, id, body, false, key);
+      await append(q, a, id, body, false, key, undefined, content);
       return id;
     }
     const id = randomUUID();
@@ -173,7 +195,7 @@ export async function createCase(
         vin,
       ],
     );
-    await insert(q, a, id, body, "rider", key);
+    await insert(q, a, id, body, "rider", key, undefined, content);
     return id;
   });
 }
@@ -184,8 +206,13 @@ export async function send(
   note: boolean,
   key: string,
   replyTo?: string,
+  content?: Content,
 ) {
-  return (await db()).tx((q) => append(q, a, id, body, note, key, replyTo));
+  if (content && note) throw new ApiError(400, "Notes are text only");
+  if (content) body = summary(content);
+  return (await db()).tx((q) =>
+    append(q, a, id, body, note, key, replyTo, content),
+  );
 }
 async function append(
   q: Query,
@@ -195,6 +222,7 @@ async function append(
   note: boolean,
   key: string,
   replyTo?: string,
+  content?: Content,
 ) {
   if (note && a.role !== "agent")
     throw new ApiError(403, "Staff access required");
@@ -212,15 +240,18 @@ async function append(
     throw new ApiError(400, "Reply unavailable");
   const kind = note ? "note" : a.role;
   const prev = await q.query<{
+    id: string;
+    content: unknown;
     body: string;
     kind: string;
     reply_to: string | null;
   }>(
-    "SELECT body,kind,reply_to FROM messages WHERE case_id=$1 AND sender=$2 AND request_key=$3",
+    "SELECT id,content,body,kind,reply_to FROM messages WHERE case_id=$1 AND sender=$2 AND request_key=$3",
     [id, a.sub, key],
   );
   if (prev.rows[0]) {
     if (
+      !sameContent(prev.rows[0].content, prev.rows[0].id, content) ||
       prev.rows[0].body !== body ||
       prev.rows[0].kind !== kind ||
       prev.rows[0].reply_to !== (replyTo ?? null)
@@ -230,7 +261,7 @@ async function append(
   }
   if (c.status === "Closed" && !note && !a.channel)
     throw new ApiError(409, "Reopen the case first");
-  await insert(q, a, id, body, kind, key, replyTo);
+  await insert(q, a, id, body, kind, key, replyTo, content);
   await q.query(
     "UPDATE cases SET updated_at=now(),version=version+1,owner=coalesce(owner,$2),status=CASE WHEN $3 AND status IN ('Closed','Awaiting confirmation') THEN CASE WHEN owner IS NULL THEN 'New' ELSE 'In progress' END WHEN status='New' AND $2::text IS NOT NULL THEN 'In progress' ELSE status END WHERE id=$1",
     [id, a.role === "agent" && !note ? a.name : null, !note],

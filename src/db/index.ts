@@ -32,6 +32,14 @@ const schema = [
     kind text NOT NULL, author text NOT NULL, sender text NOT NULL, body text NOT NULL,
     request_key uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE(case_id,seq), UNIQUE(case_id,sender,request_key))`,
+  "ALTER TABLE messages ADD COLUMN IF NOT EXISTS content jsonb, ADD COLUMN IF NOT EXISTS expires_at timestamptz",
+  `CREATE TABLE IF NOT EXISTS chat_uploads(
+    id uuid PRIMARY KEY, workspace text NOT NULL, sender text NOT NULL, case_id uuid REFERENCES cases(id),
+    vin_no text, kind text NOT NULL, bytes integer NOT NULL, checksum text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), ready boolean NOT NULL DEFAULT false,
+    message_id uuid REFERENCES messages(id), processing_at timestamptz)`,
+  "CREATE INDEX IF NOT EXISTS upload_quota ON chat_uploads(workspace,sender,created_at)",
+  "CREATE INDEX IF NOT EXISTS upload_message ON chat_uploads(message_id)",
   `CREATE OR REPLACE FUNCTION raptee_case_notify() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN PERFORM pg_notify('raptee_cases',json_build_object('tenant',NEW.tenant,'rider',NEW.rider)::text); RETURN NEW; END $$`,
   "CREATE OR REPLACE TRIGGER raptee_case_change AFTER INSERT OR UPDATE ON cases FOR EACH ROW EXECUTE FUNCTION raptee_case_notify()",

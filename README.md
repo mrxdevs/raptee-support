@@ -23,6 +23,10 @@ Set SESSION_SECRET in .env.local to the output of `openssl rand -hex 32`. Run `n
 
 Build with `npm run build`. The Dockerfile packages the standalone server, public files and Next static assets. Set runtime environment variables on the container. For a persistent local preview, mount a writable volume at PREVIEW_DATA_DIR. Set COOKIE_SECURE=false only for local HTTP. For the Cloud test instance, HTTPS and secure cookies are enabled.
 
+## Chat attachments
+
+See [media setup and retention](docs/media-operations.md) for local preview, private AWS storage, optional map previews and validation.
+
 ## Architecture
 
 See the [V2 identity and rider support plan](docs/v2-rider-identity.md) for the proposed Dino-Backend, Dino-App and Raptee Support changes, migration steps and release checks.
@@ -67,6 +71,6 @@ Use the same signing key and database across replicas. Budget ten database pool 
 
 ## Verification and remaining Phase 1 work
 
-`npm test` checks concurrent request replay, ownership, tenant isolation, private note visibility, workflow conflicts and closure/reopening. CI repeats the suite against PostgreSQL, builds and checks types. The project follows the inbox, live support and confirm-resolution flows in Figma. The authenticated mobile browser layout shares the rider UI. Native Flutter integration, media scanning/uploads, delivery/read receipts, typing/presence, push notifications, workforce/team-based authorization, customer directory integration and operational load/restore targets are subsequent work. The current agent permission covers the tenant’s support inbox.
+`npm test` checks concurrent request replay, ownership, tenant isolation, private note visibility, workflow conflicts and closure/reopening. CI repeats the suite against PostgreSQL, builds and checks types. The project follows the inbox, live support and confirm-resolution flows in Figma. The authenticated mobile browser layout shares the rider UI. Native Flutter integration, staging validation of scanned uploads, typing/presence, push notifications, workforce/team-based authorization and operational load/restore targets are subsequent work. The current agent permission covers the tenant’s support inbox.
 
 GitHub publishing is deferred at the owner’s request. Only source, synthetic fixtures and product assets belong in the repository. Runtime secrets, the test database and build outputs are ignored.

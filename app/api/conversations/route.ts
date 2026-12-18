@@ -1,3 +1,4 @@
+import { messageFields, validMessage } from "@/src/chat/content";
 import { z } from "zod";
 import { actor } from "@/src/auth/session";
 import { handle, sameOrigin } from "@/src/auth/http";
@@ -30,9 +31,18 @@ export const POST = (req: Request) =>
       .object({
         vin_no: z.string().trim().min(1).max(128).nullish(),
         subject: z.string().trim().min(1).max(100).default("Support"),
-        body: z.string().trim().min(1).max(4000),
-        key: z.uuid(),
+        ...messageFields,
       })
+      .refine(validMessage)
       .parse(await req.json());
-    return { id: await createCase(a, v.subject, v.body, v.key, v.vin_no) };
+    return {
+      id: await createCase(
+        a,
+        v.subject,
+        v.body ?? "",
+        v.key,
+        v.vin_no,
+        v.content,
+      ),
+    };
   });
