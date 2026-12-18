@@ -152,6 +152,7 @@ export function Thread({
         "POST",
         {
           ...request.current,
+          ...(!item.id ? { vin_no: item.vin_no ?? null } : {}),
           type: "message",
         },
       );
@@ -195,6 +196,7 @@ export function Thread({
             </div>
             <div className="sub">
               {item.ref} · {item.channel} ·{" "}
+              {item.cs_id && (item.vin_no || "General support") + " · "}
               {staff ? item.subject : item.owner || "Awaiting an agent"}
             </div>
             {staff && (

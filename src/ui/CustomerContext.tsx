@@ -43,6 +43,7 @@ export default function CustomerContext({
     ],
     Profile: [
       ["Name", ticket.customer],
+      ...(ticket.cs_id ? [["Support ID", ticket.cs_id]] : []),
       ["Channel", ticket.channel],
       ["Account", "Signed-in rider"],
     ],
@@ -71,7 +72,12 @@ export default function CustomerContext({
         <small>
           {preview
             ? "Customer since Aug 2026 · Chennai · Sample"
-            : "Raptee support account"}
+            : ticket.vin_no
+              ? [
+                  ticket.vin_no,
+                  ticket.user_type || "Access no longer listed",
+                ].join(" · ")
+              : "General support"}
         </small>
       </div>
       <div className="context-tabs" role="group" aria-label="Customer context">

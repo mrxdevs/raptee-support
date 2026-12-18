@@ -1,7 +1,15 @@
 export type Role = "agent" | "rider";
+export type Device = {
+  vin_no: string;
+  user_type: string;
+  model: string | null;
+  reg_no: string | null;
+};
 export type Actor = {
   tenant: string;
   sub: string;
+  cs_id?: string;
+  devices?: Device[];
   name: string;
   role: Role;
   channel?: "App" | "Web";
@@ -11,6 +19,9 @@ export type Actor = {
 };
 export type Ticket = {
   id: string;
+  cs_id?: string | null;
+  vin_no?: string | null;
+  user_type?: string | null;
   last_kind?: Role;
   last_time?: string;
   last_delivered?: string | null;

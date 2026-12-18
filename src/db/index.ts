@@ -10,12 +10,21 @@ export interface Query {
 }
 type Store = Query & { tx<T>(fn: (q: Query) => Promise<T>): Promise<T> };
 const schema = [
+  "CREATE TABLE IF NOT EXISTS customers(cs_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), created_at timestamptz NOT NULL DEFAULT now())",
+  `CREATE TABLE IF NOT EXISTS customer_identities(
+    provider text NOT NULL, identifier text NOT NULL, cs_id uuid NOT NULL REFERENCES customers(cs_id),
+    verified_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(provider,identifier), UNIQUE(cs_id,provider))`,
+  `CREATE TABLE IF NOT EXISTS customer_assets(
+    cs_id uuid NOT NULL REFERENCES customers(cs_id), vin_no text NOT NULL, user_type text NOT NULL,
+    PRIMARY KEY(cs_id,vin_no))`,
   `CREATE TABLE IF NOT EXISTS cases (
     id uuid PRIMARY KEY, tenant text NOT NULL, ref bigint GENERATED ALWAYS AS IDENTITY,
     request_key uuid NOT NULL, rider text NOT NULL, customer text NOT NULL, subject text NOT NULL,
     category text NOT NULL DEFAULT 'General', channel text NOT NULL DEFAULT 'Web chat',
     status text NOT NULL DEFAULT 'New', owner text, version integer NOT NULL DEFAULT 1,
     updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(tenant,rider,request_key))`,
+  "ALTER TABLE cases ADD COLUMN IF NOT EXISTS cs_id uuid REFERENCES customers(cs_id), ADD COLUMN IF NOT EXISTS vin_no text",
+  "CREATE INDEX IF NOT EXISTS cases_timeline ON cases(rider,vin_no,ref)",
   "CREATE INDEX IF NOT EXISTS cases_queue ON cases(tenant,updated_at DESC,id)",
   "CREATE INDEX IF NOT EXISTS cases_rider ON cases(tenant,rider,updated_at DESC,id)",
   `CREATE TABLE IF NOT EXISTS messages (

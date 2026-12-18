@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 import { enabled, staff } from "./access";
-import { mobile } from "./mobile";
+import { mobile, webRiderSession } from "./mobile";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { z } from "zod";
@@ -12,6 +12,7 @@ const actorSchema = z.object({
   revision: z.number().optional(),
   tenant: z.string(),
   sub: z.string(),
+  cs_id: z.uuid().optional(),
   name: z.string(),
   role: z.enum(["agent", "rider"]),
 });
@@ -99,9 +100,10 @@ export async function actor(surface?: string): Promise<Actor> {
         throw denied;
       return { ...a, admin: current.admin, name: current.name };
     }
+    if (a.cs_id && a.sub === a.cs_id) return webRiderSession(a.cs_id);
     if (!/^dms:\d+$/.test(a.sub)) throw denied;
   } else if (who.data.channel) throw new ApiError(401, "Sign in again");
   return who.data;
 }
 export const signIn = (a: Actor) =>
-  writeToken(sessionName(a.role), a, 8 * 3600);
+  writeToken(sessionName(a.role), { ...a, devices: undefined }, 8 * 3600);

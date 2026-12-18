@@ -32,13 +32,15 @@ test("ambiguous SMS receipt keeps the issued code valid and a blocked resend pre
     QUIKBERRY_AUTH: "test",
   };
   let code = "",
-    checks = 0;
+    checks = 0,
+    checkedUrl = "";
   globalThis.fetch = async (url, init) => {
     if (String(url).includes("qikberry.ai")) {
       code = JSON.parse(String(init?.body)).message.match(/\d{4}/)[0];
       return new Response(null, { status: 202 });
     }
     checks++;
+    checkedUrl = String(url);
     return new Response(null, { status: 403 });
   };
   const call = (body: object) =>
@@ -63,4 +65,8 @@ test("ambiguous SMS receipt keeps the issued code valid and a blocked resend pre
     "Invalid or expired code",
   );
   assert.equal(checks, 1);
+  assert.equal(
+    checkedUrl,
+    "https://dinobackend.catalystappsail.in/api/v1/app/checkDeviceAccess",
+  );
 });

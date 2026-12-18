@@ -7,11 +7,11 @@ Send the original mobile JWT as `Authorization: Bearer <token>` over HTTPS to
 
 1. Support verifies HS256 with the raw UTF-8 DMS JWT_SECRET, checks exp, iat,
    source=app and phoneNumber, and always assigns the rider role.
-2. Support forwards the unchanged bearer token to DMS GET /api/v1/user/profile.
-   The phone must match. The profile row ID identifies the rider.
-3. The me endpoint also calls GET /api/v1/app/checkDeviceAccess with that token.
-   Only devices matching both phone and lead ID are returned. Secondary access
-   stays secondary. A bike is optional for general chat.
+2. Support forwards the unchanged bearer token to DMS GET /api/v1/app/checkDeviceAccess.
+   DMS checks user_access by phone. A lead ID and vehicle metadata are optional.
+3. The me endpoint returns only devices matching the verified phone and preserves
+   secondary access. An empty list allows general chat. A nonempty list with no
+   matching phone blocks login. Failed or malformed responses block access.
 
 On 401 return to the app's authentication flow. Retry upstream outages (503)
 with backoff. Never put tokens in URLs or logs.
@@ -31,11 +31,14 @@ expiry only for their signed role. The app continues to use a bearer token.
 
 ## Chat contract
 
-GET /api/conversations returns one entry per rider with latest, unread,
+GET /api/conversations returns one entry per rider and optional VIN with latest, unread,
 total_unread and pending (incoming message IDs for delivery acknowledgments).
-Use the returned id even when earlier cases exist. POST /api/conversations
-with body and a UUID key starts or continues the same thread. No subject is
-required. GET /api/conversations/{id}?after=0 returns up to 100 messages.
+For riders, append `?include=devices` to receive `{items, devices}` including
+motorcycles with no messages yet. Use the returned case id even when earlier
+cases exist. POST /api/conversations with body, a fresh UUID key and optional
+`vin_no` to start or continue a thread. Omitted or null VIN means general
+support. The server resolves cs_id from the signed session. A request cannot
+choose a customer. GET /api/conversations/{id}?after=0 returns up to 100 messages.
 Continue with the last seq. Refresh from zero on reconnect.
 
 POST /api/conversations/{id} accepts the following JSON shapes.
@@ -55,15 +58,28 @@ Messages from before this release have no recorded receipts and may start unread
 
 After consuming a valid SMS challenge, Support signs a 60-second HS256 JWT
 with the verified phoneNumber and source=web. Only the server uses it for
-GET /user/profile. Confirm DMS accepts this source in staging. A rejected
+GET /app/checkDeviceAccess. Confirm DMS accepts this source in staging. A rejected
 token or phone mismatch blocks login. Never retry as an app user.
-Only the Support session cookie goes to the browser. Mobile and web use
-the same dms:<rowid> history with distinct message channels. Legacy web:
-histories require separate reconciliation. Web does not fetch bike details.
+Only the Support session cookie goes to the browser. Support resolves a verified
+phone through `customer_identities` and creates a permanent `customers.cs_id`
+UUID on first use. The verified number is stored server-side in PostgreSQL.
+Web and app use the same UUID as their rider subject. Each authenticated chat
+request checks current grants. The web server signs a fresh short-lived token
+for this check. `customer_assets` holds the last observed grants for staff
+context only. If verification fails, chat requests fail closed.
+
+The startup migration adds nullable cs_id and vin_no to cases. After a fresh
+login, first-time identity resolution attaches matching legacy rider-phone:
+general cases and sender references using the previous HMAC algorithm. Keep
+SESSION_SECRET unchanged for this step. Old phone-hash cookies require login
+again. Signed dms: sessions keep their old history until expiry. Reconcile
+dms: and web: histories separately with verified evidence. Never infer a VIN.
+Phone verification alone cannot detect a recycled number. Review reassigned
+numbers and arrange account recovery before enabling production access.
 
 TODO when DMS OTP endpoints are available: replace webRiderAfterOtp and
 local rider SMS challenges with DMS send/verify, use the returned JWT for
-the same profile check, and remove local issuance. Shared HS256 keys allow
+the same access check, and remove local issuance. Shared HS256 keys allow
 signing wherever verification occurs. Plan a verification-only mechanism
 with DMS and rotate the shared key during that migration.
 
@@ -76,5 +92,5 @@ Set DATABASE_URL to a dedicated PostgreSQL database, PUBLIC_ORIGIN to the
 exact HTTPS origin without trailing slash, AUTH_MODE=support and COOKIE_SECURE=true.
 Configure the Qikberry and ZeptoMail variables from .env.example. Set JWT_SECRET
 and a separate SESSION_SECRET (each at least 32 characters) server-side.
-Restart and verify mobile profile matching, device filtering, SMS and email
+Restart and verify phone matching, device filtering, SMS and email
 delivery, disabled agent rejection and rider isolation before rollout.

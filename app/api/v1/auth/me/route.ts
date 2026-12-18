@@ -6,5 +6,7 @@ export const GET = (req: Request) =>
   handle(async () => {
     requireSupport();
     const header = req.headers.get("authorization");
-    return header ? mobile(header, true) : { actor: await actor() };
+    if (header) return mobile(header, true);
+    const who = await actor();
+    return { actor: who, devices: who.devices };
   });

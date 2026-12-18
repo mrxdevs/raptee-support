@@ -25,6 +25,8 @@ Build with `npm run build`. The Dockerfile packages the standalone server, publi
 
 ## Architecture
 
+See the [V2 identity and rider support plan](docs/v2-rider-identity.md) for the proposed Dino-Backend, Dino-App and Raptee Support changes, migration steps and release checks.
+
 | Layer | Location | Responsibility |
 |---|---|---|
 | Next.js pages | app/page.tsx, app/rider, app/widget | Agent and rider entry points, web launcher destination |

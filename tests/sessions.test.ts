@@ -60,6 +60,10 @@ test("shared browser preserves admin and rider access independently", async (t) 
   await signIn(agent);
   assert.equal((await actor("agent")).admin, true);
   assert.equal((await actor("rider")).sub, rider.sub);
+  const newRider = { ...rider, sub: "rider-phone:" + "a".repeat(64) };
+  await signIn(newRider);
+  await assert.rejects(actor("rider"),/Sign in again/);
+  await signIn(rider);
   headers.set("referer", "https://example.invalid/widget");
   assert.equal((await actor("agent")).role, "rider");
   headers.delete("referer");

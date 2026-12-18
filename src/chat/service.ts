@@ -10,41 +10,48 @@ export class ApiError extends Error {
   }
 }
 const fields =
-  "id, 'RAP-SUP-'||lpad(ref::text,greatest(4,length(ref::text)), '0') AS ref, subject, customer, category, channel, status, owner, version, updated_at";
+  "id, cs_id, vin_no, (SELECT ca.user_type FROM customer_assets ca WHERE ca.cs_id=t.cs_id AND ca.vin_no=t.vin_no) AS user_type, 'RAP-SUP-'||lpad(ref::text,greatest(4,length(ref::text)), '0') AS ref, subject, customer, category, channel, status, owner, version, updated_at";
 async function ticket(q: Query, a: Actor, id: string, lock = false) {
   const r = await q.query<Ticket>(
     "SELECT " +
       fields +
-      " FROM cases WHERE tenant=$1 AND id=$2 AND ($3 OR rider=$4)" +
+      " FROM cases t WHERE tenant=$1 AND id=$2 AND ($3 OR (rider=$4 AND (vin_no IS NULL OR vin_no=ANY($5::text[]))))" +
       (lock ? " FOR UPDATE" : ""),
-    [a.tenant, id, a.role === "agent", a.sub],
+    [
+      a.tenant,
+      id,
+      a.role === "agent",
+      a.sub,
+      a.devices?.map((d) => d.vin_no) ?? [],
+    ],
   );
   if (!r.rows[0]) throw new ApiError(404, "Case unavailable");
   return r.rows[0];
 }
-// Keep old case IDs and messages intact. The earliest case anchors each rider's timeline.
+// Keep old case IDs and messages intact. The earliest case anchors each rider and VIN timeline.
 const scope =
-  "SELECT id FROM cases WHERE (tenant,rider)=(SELECT tenant,rider FROM cases WHERE id=$1)";
+  "SELECT c.id FROM cases c JOIN cases root ON root.id=$1 AND c.tenant=root.tenant AND c.rider=root.rider AND c.vin_no IS NOT DISTINCT FROM root.vin_no";
 export async function list(a: Actor, offset = 0) {
   const result = await (
     await db()
   ).query<Ticket>(
     `
- WITH roots AS (SELECT DISTINCT ON (rider) * FROM cases WHERE tenant=$1 AND ($2 OR rider=$3) ORDER BY rider,ref),
- summaries AS (SELECT c.rider, count(*) FILTER (WHERE m.kind=$5 AND m.read_at IS NULL)::int AS unread,
+ WITH roots AS (SELECT DISTINCT ON (rider,vin_no) * FROM cases WHERE tenant=$1 AND ($2 OR (rider=$3 AND (vin_no IS NULL OR vin_no=ANY($6::text[])))) ORDER BY rider,vin_no,ref),
+ summaries AS (SELECT r.id AS root_id, count(*) FILTER (WHERE m.kind=$5 AND m.read_at IS NULL)::int AS unread,
  (array_agg(left(m.body,120) ORDER BY m.created_at DESC,m.seq DESC))[1] AS latest,
  (array_agg(m.id ORDER BY m.created_at DESC,m.seq DESC) FILTER(WHERE m.kind=$5 AND m.delivered_at IS NULL))[1:100] AS pending, (array_agg(m.kind ORDER BY m.created_at DESC,m.seq DESC))[1] AS last_kind,
  (array_agg(m.delivered_at ORDER BY m.created_at DESC,m.seq DESC))[1] AS last_delivered,
  (array_agg(m.read_at ORDER BY m.created_at DESC,m.seq DESC))[1] AS last_read,
- max(m.created_at) AS last_time FROM roots r JOIN cases c ON c.tenant=r.tenant AND c.rider=r.rider JOIN messages m ON m.case_id=c.id WHERE m.kind IN ('agent','rider') GROUP BY c.rider)
- SELECT ${fields},unread,latest,pending,last_kind,last_delivered,last_read,last_time,sum(unread) OVER()::int AS total_unread FROM roots JOIN summaries USING(rider)
- ORDER BY last_time DESC,id LIMIT 50 OFFSET $4`,
+ max(m.created_at) AS last_time FROM roots r JOIN cases c ON c.tenant=r.tenant AND c.rider=r.rider AND c.vin_no IS NOT DISTINCT FROM r.vin_no JOIN messages m ON m.case_id=c.id WHERE m.kind IN ('agent','rider') GROUP BY r.id)
+ SELECT ${fields},unread,latest,pending,last_kind,last_delivered,last_read,last_time,sum(unread) OVER()::int AS total_unread FROM roots t JOIN summaries ON root_id=t.id
+ ORDER BY last_time DESC,id LIMIT CASE WHEN $2 THEN 50 ELSE NULL END OFFSET $4`,
     [
       a.tenant,
       a.role === "agent",
       a.sub,
       offset,
       a.role === "agent" ? "rider" : "agent",
+      a.devices?.map((d) => d.vin_no) ?? [],
     ],
   );
   return result.rows;
@@ -127,16 +134,24 @@ export async function createCase(
   subject: string,
   body: string,
   key: string,
+  vin: string | null = null,
 ) {
+  if (vin !== null && (!a.cs_id || !a.devices?.some((d) => d.vin_no === vin)))
+    throw new ApiError(403, "Vehicle access required");
   if (a.role !== "rider") throw new ApiError(403, "Rider access required");
   return (await db()).tx(async (q) => {
     await q.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))", [
       a.tenant,
       a.sub,
     ]);
+    const used = await q.query(
+      "SELECT 1 FROM cases WHERE tenant=$1 AND rider=$2 AND request_key=$3 AND vin_no IS DISTINCT FROM $4::text",
+      [a.tenant, a.sub, key, vin],
+    );
+    if (used.rows.length) throw new ApiError(409, "Request key already used");
     const root = await q.query<{ id: string }>(
-      "SELECT id FROM cases WHERE tenant=$1 AND rider=$2 ORDER BY ref LIMIT 1 FOR UPDATE",
-      [a.tenant, a.sub],
+      "SELECT id FROM cases WHERE tenant=$1 AND rider=$2 AND vin_no IS NOT DISTINCT FROM $3::text ORDER BY ref LIMIT 1 FOR UPDATE",
+      [a.tenant, a.sub, vin],
     );
     if (root.rows.length) {
       const id = root.rows[0].id;
@@ -145,7 +160,7 @@ export async function createCase(
     }
     const id = randomUUID();
     await q.query(
-      "INSERT INTO cases(id,tenant,request_key,rider,customer,subject,channel) VALUES($1,$2,$3,$4,$5,$6,$7)",
+      "INSERT INTO cases(id,tenant,request_key,rider,customer,subject,channel,cs_id,vin_no) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
       [
         id,
         a.tenant,
@@ -154,6 +169,8 @@ export async function createCase(
         a.name,
         subject,
         a.channel === "App" ? "Mobile app" : "Web chat",
+        a.cs_id ?? null,
+        vin,
       ],
     );
     await insert(q, a, id, body, "rider", key);
@@ -181,6 +198,7 @@ async function append(
 ) {
   if (note && a.role !== "agent")
     throw new ApiError(403, "Staff access required");
+  const c = await ticket(q, a, id, true);
   if (
     replyTo &&
     (note ||
@@ -192,8 +210,7 @@ async function append(
       ).rows.length)
   )
     throw new ApiError(400, "Reply unavailable");
-  const c = await ticket(q, a, id, true),
-    kind = note ? "note" : a.role;
+  const kind = note ? "note" : a.role;
   const prev = await q.query<{
     body: string;
     kind: string;

@@ -10,12 +10,22 @@ export function Customers({
   open: (id: string) => void;
   preview: boolean;
 }) {
-  const [name, setName] = useState(""),
+  const [selected, setSelected] = useState(""),
     [query, setQuery] = useState(""),
     [tab, setTab] = useState("Service history");
-  const customers = [...new Set(items.map((t) => t.customer))],
-    who = name || customers[0],
-    current = items.find((t) => t.customer === who);
+  const keyFor = (ticket: Ticket) =>
+    ticket.cs_id ?? (preview ? ticket.customer : ticket.id);
+  const groups = new Map<string, Ticket[]>();
+  for (const ticket of items) {
+    const key = keyFor(ticket);
+    const group = groups.get(key);
+    if (group) group.push(ticket);
+    else groups.set(key, [ticket]);
+  }
+  const customers = [...groups],
+    who = groups.has(selected) ? selected : customers[0]?.[0],
+    history = groups.get(who) ?? [],
+    current = history[0];
   const sample = preview && who === "Arjun Kumar",
     matched = preview && who === "Nisha Rao";
   const contextTabs = [
@@ -34,25 +44,34 @@ export function Customers({
         <Card title="Customer directory">
           <input
             aria-label="Search customers"
-            placeholder="Search rider name"
+            placeholder="Search rider, VIN or Support ID"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
           <small>Recently active</small>
           {customers
-            .filter((n) => n.toLowerCase().includes(query.toLowerCase()))
-            .map((n) => (
+            .filter(([, tickets]) =>
+              tickets.some((t) =>
+                [t.customer, t.cs_id, t.vin_no]
+                  .join(" ")
+                  .toLowerCase()
+                  .includes(query.toLowerCase()),
+              ),
+            )
+            .map(([n, [first]]) => (
               <button
                 key={n}
                 className="ws-source"
                 aria-pressed={who === n}
-                onClick={() => setName(n)}
+                onClick={() => setSelected(n)}
               >
-                <b>{n}</b>
+                <b>{first.customer}</b>
                 <small>
                   {n === "Nisha Rao" && preview
                     ? "Needs verification"
-                    : "Signed-in rider"}
+                    : preview
+                      ? "Signed-in rider"
+                      : first.ref}
                 </small>
               </button>
             ))}
@@ -67,11 +86,11 @@ export function Customers({
         {current && (
           <div className="ws-stack">
             <Card
-              title={who}
+              title={current.customer}
               sub={
                 sample
                   ? "CUS-004821 · English / Tamil · Customer since Aug 2026"
-                  : current.ref
+                  : (current.cs_id ?? current.ref)
               }
             >
               <Pill>
@@ -103,7 +122,7 @@ export function Customers({
               <span>
                 {sample
                   ? "TN 09 CX 3024 · VIN ending 4821"
-                  : "Vehicle details unavailable"}
+                  : current.vin_no || "General support"}
               </span>
               <Pill>Read-only support access</Pill>
             </div>
@@ -115,16 +134,14 @@ export function Customers({
               >
                 {tab === "Profile" ? (
                   <p>
-                    {who} · {current.channel}
+                    {current.customer} · {current.channel}
                   </p>
                 ) : tab === "Previous issues" ? (
-                  items
-                    .filter((t) => t.customer === who)
-                    .map((t) => (
-                      <button key={t.id} onClick={() => open(t.id)}>
-                        {t.subject} ↗
-                      </button>
-                    ))
+                  history.map((t) => (
+                    <button key={t.id} onClick={() => open(t.id)}>
+                      {t.vin_no || t.subject} ↗
+                    </button>
+                  ))
                 ) : !sample ? (
                   <p>No verified source data available.</p>
                 ) : tab === "Service history" ? (
@@ -162,17 +179,15 @@ export function Customers({
               </Card>
             </div>
             <Card title="Previous issues">
-              {items
-                .filter((t) => t.customer === who)
-                .map((t) => (
-                  <button
-                    className="ws-source"
-                    key={t.id}
-                    onClick={() => open(t.id)}
-                  >
-                    {t.ref} · {t.subject} · {t.status} ↗
-                  </button>
-                ))}
+              {history.map((t) => (
+                <button
+                  className="ws-source"
+                  key={t.id}
+                  onClick={() => open(t.id)}
+                >
+                  {t.ref} · {t.vin_no || t.subject} · {t.status} ↗
+                </button>
+              ))}
             </Card>
           </div>
         )}

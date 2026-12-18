@@ -1,3 +1,4 @@
+import { resolveCustomer, registeredPhone } from "./customers";
 import { SignJWT, jwtVerify } from "jose";
 import { z } from "zod";
 import { ApiError } from "../chat/service";
@@ -27,7 +28,10 @@ export async function mobile(header: string, includeDevices = false) {
 }
 
 // TODO: Replace local signing with DMS OTP verification. See docs/support-auth.md.
-export async function webRiderAfterOtp(phone: string) {
+export async function webRiderSession(id: string) {
+  return webRiderAfterOtp(await registeredPhone(id), id);
+}
+export async function webRiderAfterOtp(phone: string, expectedId?: string) {
   const key = process.env.JWT_SECRET;
   if (!key || key.length < 32) throw Error("DMS signing unavailable");
   const token = await new SignJWT({ phoneNumber: phone, source: "web" })
@@ -35,7 +39,7 @@ export async function webRiderAfterOtp(phone: string) {
     .setIssuedAt()
     .setExpirationTime("60s")
     .sign(new TextEncoder().encode(key));
-  return (await resolveRider(token, phone, "Web", false)).actor;
+  return (await resolveRider(token, phone, "Web", false, expectedId)).actor;
 }
 
 async function resolveRider(
@@ -43,72 +47,59 @@ async function resolveRider(
   phone: string,
   channel: "App" | "Web",
   includeDevices: boolean,
+  expectedId?: string,
 ) {
   const unauthorized = new ApiError(401, "DMS could not verify the rider");
-  async function get(path: string) {
-    const unavailable = new ApiError(503, "Customer service unavailable");
-    const r = await fetch(
-      "https://dinobackend.catalystappsail.in/api/v1/" + path,
-      {
-        headers: { Authorization: "Bearer " + token },
-        cache: "no-store",
-        redirect: "error",
-        signal: AbortSignal.timeout(7000),
-      },
-    ).catch(() => {
-      throw unavailable;
-    });
-    if (r.status === 401 || r.status === 403) throw unauthorized;
-    if (!r.ok) throw unavailable;
-    return r.json().catch(() => {
-      throw unavailable;
-    });
-  }
-  const profile = z
-    .object({
-      status: z.literal("success"),
-      data: z.object({
-        phone: z.literal(phone),
-        rowid: z.string().regex(/^\d+$/),
-        lead_id: z.string().min(1).nullish(),
-      }),
-    })
-    .safeParse(await get("user/profile"));
-  if (!profile.success) throw unauthorized;
-  const { rowid, lead_id } = profile.data.data;
-  const actor = {
-    role: "rider" as const,
-    tenant: "raptee",
-    sub: "dms:" + rowid,
-    name: "Rider · " + phone.slice(-4),
-    channel,
-  };
-  if (!includeDevices) return { actor };
+  const unavailable = new ApiError(503, "Vehicle access unavailable");
+  const response = await fetch(
+    "https://dinobackend.catalystappsail.in/api/v1/app/checkDeviceAccess",
+    {
+      headers: { Authorization: "Bearer " + token },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(7000),
+    },
+  ).catch(() => {
+    throw unavailable;
+  });
+  if (response.status === 401 || response.status === 403) throw unauthorized;
+  if (!response.ok) throw unavailable;
   const access = z
     .object({
       status: z.literal("success"),
       devices: z.array(
         z.object({
           phone: z.string(),
-          user_id: z.string(),
-          vin_no: z.string(),
-          user_type: z.string(),
-          model: z.string(),
-          reg_no: z.string().nullable(),
+          vin_no: z.string().trim().min(1),
+          user_type: z.string().trim().min(1),
+          model: z.string().nullish(),
+          reg_no: z.string().nullish(),
         }),
       ),
     })
-    .safeParse(await get("app/checkDeviceAccess"));
-  if (!access.success) throw new ApiError(503, "Vehicle access unavailable");
-  return {
-    actor,
-    devices: access.data.devices
-      .filter((d) => d.phone === phone && d.user_id === lead_id)
-      .map(({ vin_no, user_type, model, reg_no }) => ({
-        vin_no,
-        user_type,
-        model,
-        reg_no,
-      })),
+    .safeParse(await response.json().catch(() => null));
+  if (!access.success) throw unavailable;
+  const devices = access.data.devices.filter((d) => d.phone === phone);
+  if (access.data.devices.length && !devices.length) throw unauthorized;
+
+  const unique = new Map(devices.map((d) => [d.vin_no, d]));
+  const grants = [...unique.values()].map(
+    ({ vin_no, user_type, model, reg_no }) => ({
+      vin_no,
+      user_type,
+      model: model ?? null,
+      reg_no: reg_no ?? null,
+    }),
+  );
+  const cs_id = await resolveCustomer(phone, grants, expectedId);
+  const actor = {
+    role: "rider" as const,
+    tenant: "raptee",
+    sub: cs_id,
+    cs_id,
+    name: "Rider · " + phone.slice(-4),
+    channel,
+    devices: grants,
   };
+  return includeDevices ? { actor, devices: grants } : { actor };
 }

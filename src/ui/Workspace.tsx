@@ -154,6 +154,10 @@ function Inbox({
   const dialog = useRef<HTMLDialogElement>(null);
   const {
       items,
+      devices,
+      vin,
+      setVin,
+      current,
       thread,
       error: networkError,
       ready,
@@ -171,11 +175,40 @@ function Inbox({
       <main className="direct-chat thread-open">
         <section className="thread">
           {networkError && <div role="alert">{networkError}</div>}
-          {thread || (ready && !items.length) ? (
+          {ready && devices.length > 0 && (
+            <label className="chat-scope">
+              Conversation
+              <select
+                value={vin ?? "__choose"}
+                onChange={(e) => setVin(e.target.value)}
+              >
+                {vin === null && (
+                  <option disabled value="__choose">
+                    Select a motorcycle or general support
+                  </option>
+                )}
+                <option value="">General support</option>
+                {devices.map((d) => (
+                  <option key={d.vin_no} value={d.vin_no}>
+                    {[d.model?.toUpperCase(), d.reg_no, d.vin_no, d.user_type]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {ready && vin === null ? (
+            <p className="empty">
+              Choose a motorcycle for a vehicle question or general support for
+              anything else.
+            </p>
+          ) : ready && (thread || !current) ? (
             <Thread
+              key={vin}
               item={
-                items[0] ??
-                thread?.item ?? {
+                current ?? {
+                  vin_no: vin || null,
                   id: "",
                   ref: "",
                   customer: "",
@@ -207,7 +240,7 @@ function Inbox({
   const visible = items.filter(
     (c) =>
       (tab === "All" || (tab === "Mine" ? c.owner === actor.name : !c.owner)) &&
-      [c.ref, c.subject, c.customer, c.latest]
+      [c.ref, c.subject, c.customer, c.latest, c.vin_no, c.cs_id]
         .join(" ")
         .toLowerCase()
         .includes(search.toLowerCase()),
@@ -262,6 +295,14 @@ function Inbox({
         <div className="meta-label">TICKET DETAILS</div>
         {[
           ["Reference", c.ref],
+          ...(c.cs_id
+            ? [
+                ["Conversation", c.vin_no || "General support"],
+                ...(c.vin_no
+                  ? [["Last known access", c.user_type || "No longer listed"]]
+                  : []),
+              ]
+            : []),
           ["Category", c.category],
           ["Channel", c.channel],
           ["Assigned to", c.owner || "Unassigned"],
@@ -433,6 +474,11 @@ function Inbox({
                       <span className="unread">{c.unread}</span>
                     ) : null}
                   </strong>
+                  {c.cs_id && (
+                    <small className="preview-line">
+                      {c.vin_no || "General support"}
+                    </small>
+                  )}
                   <small className="preview-line">
                     {c.last_kind === "agent" && (
                       <span
