@@ -1,7 +1,131 @@
 import { createHmac } from "node:crypto";
+import { SignJWT } from "jose";
 import { db } from "../db";
 import type { Device } from "../chat/types";
 import { ApiError } from "../chat/service";
+
+// The authenticated profile belongs to the rider, including secondary riders
+// sharing a VIN. Never infer their name from a vehicle or its owner.
+export async function riderName(id: string, token: string, phone: string) {
+  const store = await db();
+  return (
+    (await refreshName(id, phone, async () => token)) ||
+    (
+      await store.query("SELECT display_name FROM customers WHERE cs_id=$1", [
+        id,
+      ])
+    ).rows[0]?.display_name ||
+    "Rider · " + phone.slice(-4)
+  );
+}
+
+async function refreshName(
+  id: string,
+  phone: string,
+  credential: () => Promise<string>,
+  timeout = 2500,
+) {
+  const store = await db();
+  // Claim once across app requests and ECS replicas. A crash expires the claim.
+  const claim = await store.query(
+    `UPDATE customers SET name_refresh_at=now()+interval '2 minutes'
+     WHERE cs_id=$1 AND (name_refresh_at IS NULL OR name_refresh_at<=now())
+     RETURNING cs_id`,
+    [id],
+  );
+  if (!claim.rows.length) return;
+  let name: string | null = null;
+  let reason = "invalid-response";
+  try {
+    const token = await credential();
+    const result = await fetch("https://cx.rapteelabs.com/v2/loginUser", {
+      headers: { Authorization: "Bearer " + token },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(timeout),
+    });
+    if (result.ok) {
+      const { status, data } = await result.json();
+      // Same account record as Dino's AppUserData. Only retain the verified name.
+      const user = data?.user;
+      if (status === true && user) {
+        const mobile = String(user.mobile_number ?? "")
+          .trim()
+          .replace(/[\s()-]/g, "");
+        const matches =
+          mobile === phone ||
+          (/^\d+$/.test(mobile) &&
+            ("+" + mobile === phone ||
+              (/^\d{10}$/.test(mobile) && "+91" + mobile === phone)));
+        reason = matches ? "empty-name" : "phone-mismatch";
+        if (matches && typeof user.name === "string") {
+          const value = user.name.trim().replace(/\s+/g, " ");
+          if (
+            value &&
+            !/^(null|undefined|guest|rider(?: · \d{4})?)$/i.test(value)
+          )
+            name = value.slice(0, 120);
+        }
+      }
+    } else reason = "http-" + result.status;
+  } catch (error) {
+    reason =
+      error instanceof Error && error.name === "TimeoutError"
+        ? "timeout"
+        : "request-error";
+  }
+  if (!name) {
+    console.warn("Rider name sync failed", reason);
+    return null;
+  }
+  const {
+    rows: [updated],
+  } = await store.query(
+    `UPDATE customers SET display_name=$2,
+       name_refresh_at=now()+interval '30 minutes'
+     WHERE cs_id=$1 RETURNING display_name`,
+    [id, name],
+  );
+  return updated.display_name as string;
+}
+
+export async function syncRiderNames() {
+  const key = process.env.JWT_SECRET;
+  if (!key || key.length < 32) throw Error("DMS signing unavailable");
+  const { rows } = await (
+    await db()
+  ).query<{ cs_id: string; identifier: string }>(
+    `SELECT c.cs_id, i.identifier FROM customers c
+     JOIN customer_identities i ON i.cs_id=c.cs_id AND i.provider='phone' AND i.verified_at IS NOT NULL
+     WHERE (c.name_refresh_at IS NULL OR c.name_refresh_at<=now())
+       AND EXISTS (SELECT 1 FROM cases t WHERE t.cs_id=c.cs_id AND t.tenant='raptee' AND t.rider=c.cs_id::text)
+     ORDER BY c.name_refresh_at NULLS FIRST, c.cs_id LIMIT 10`,
+  );
+  let synced = 0;
+  for (const { cs_id, identifier } of rows) {
+    if (!/^\+[1-9]\d{7,14}$/.test(identifier)) continue;
+    // Server-only DMS lookup. No rider session, access grants or app token.
+    const result = await refreshName(
+      cs_id,
+      identifier,
+      () =>
+        new SignJWT({
+          phoneNumber: identifier,
+          source: "support",
+          purpose: "rider-name",
+        })
+          .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+          .setIssuedAt()
+          .setExpirationTime("60s")
+          .sign(new TextEncoder().encode(key)),
+      6000,
+    );
+    if (result) synced++;
+  }
+  if (rows.length)
+    console.info("Rider name sync", { selected: rows.length, synced });
+  return synced;
+}
 
 export async function registeredPhone(csId: string) {
   const result = await (

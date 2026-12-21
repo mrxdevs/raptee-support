@@ -1,4 +1,4 @@
-import { resolveCustomer, registeredPhone } from "./customers";
+import { resolveCustomer, registeredPhone, riderName } from "./customers";
 import { SignJWT, jwtVerify } from "jose";
 import { z } from "zod";
 import { ApiError } from "../chat/service";
@@ -97,7 +97,7 @@ async function resolveRider(
     tenant: "raptee",
     sub: cs_id,
     cs_id,
-    name: "Rider · " + phone.slice(-4),
+    name: await riderName(cs_id, token, phone),
     channel,
     devices: grants,
   };

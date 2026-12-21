@@ -25,15 +25,19 @@ export const pin = z
   })
   .strict();
 export type Pin = z.output<typeof pin>;
+const attachment = z
+  .object({
+    ids: z.array(z.uuid()).min(1).max(5),
+    caption: z.string().trim().max(500).default(""),
+  })
+  .strict();
 export const contentSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("location"), pin }).strict(),
-  z
-    .object({
-      type: z.enum(["photo", "video", "audio"]),
-      ids: z.array(z.uuid()).min(1).max(5),
-      caption: z.string().trim().max(500).default(""),
-    })
-    .strict(),
+  attachment.extend({ type: z.enum(["photo", "video"]) }),
+  attachment.extend({
+    type: z.literal("audio"),
+    source: z.enum(["recording", "file"]).optional(),
+  }),
 ]);
 export type Content = z.output<typeof contentSchema>;
 export function summary(c: Content) {
@@ -43,7 +47,11 @@ export function summary(c: Content) {
     case "video":
       return "Video";
     case "audio":
-      return "Audio message";
+      return c.source === "recording"
+        ? "Voice note"
+        : c.source === "file"
+          ? "Audio file"
+          : "Audio message";
     case "location":
       return "Location shared";
   }

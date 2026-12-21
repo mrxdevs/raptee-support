@@ -18,7 +18,7 @@ export class ApiError extends Error {
   }
 }
 const fields =
-  "id, cs_id, vin_no, (SELECT ca.user_type FROM customer_assets ca WHERE ca.cs_id=t.cs_id AND ca.vin_no=t.vin_no) AS user_type, 'RAP-SUP-'||lpad(ref::text,greatest(4,length(ref::text)), '0') AS ref, subject, customer, category, channel, status, owner, version, updated_at";
+  "id, cs_id, vin_no, (SELECT ca.user_type FROM customer_assets ca WHERE ca.cs_id=t.cs_id AND ca.vin_no=t.vin_no) AS user_type, 'RAP-SUP-'||lpad(ref::text,greatest(4,length(ref::text)), '0') AS ref, subject, coalesce((SELECT display_name FROM customers WHERE cs_id=t.cs_id), t.customer) AS customer, category, channel, status, owner, version, updated_at";
 export async function ticket(q: Query, a: Actor, id: string, lock = false) {
   const r = await q.query<Ticket>(
     "SELECT " +
@@ -75,7 +75,7 @@ export async function history(
   const rows = await q.query<Message>(
     `WITH timeline AS (
        SELECT id,row_number() OVER(ORDER BY created_at,seq,id)::int AS seq,
-         kind,author,(kind=$4 AND sender=$5) AS mine,body,channel,created_at,reply_to,delivered_at,read_at,CASE WHEN expires_at IS NULL OR expires_at>now() THEN content END AS content,coalesce(expires_at<=now(),false) AS expired
+         kind,CASE WHEN kind='rider' THEN $6::text ELSE author END AS author,(kind=$4 AND sender=$5) AS mine,body,channel,created_at,reply_to,delivered_at,read_at,CASE WHEN expires_at IS NULL OR expires_at>now() THEN content END AS content,coalesce(expires_at<=now(),false) AS expired
        FROM messages WHERE case_id IN (${scope})
          AND (kind IN ('agent','rider') OR ($2 AND kind='note'))
      )
@@ -84,7 +84,7 @@ export async function history(
      ) END AS quote
      FROM timeline m LEFT JOIN timeline parent ON parent.id=m.reply_to AND parent.kind IN ('agent','rider')
      WHERE m.seq>$3 ORDER BY m.seq LIMIT 100`,
-    [id, a.role === "agent" && staffView, after, a.role, a.sub],
+    [id, a.role === "agent" && staffView, after, a.role, a.sub, item.customer],
   );
   const receipts = after
     ? (

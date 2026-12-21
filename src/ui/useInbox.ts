@@ -160,6 +160,23 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
             );
           }
           messages = messages.concat(page.messages);
+          const customer = page.item.customer;
+          if (
+            messages.some(
+              (m) =>
+                (m.kind === "rider" && m.author !== customer) ||
+                (m.quote?.kind === "rider" && m.quote.author !== customer),
+            )
+          ) {
+            messages = messages.map((m) => ({
+              ...m,
+              author: m.kind === "rider" ? customer : m.author,
+              quote:
+                m.quote?.kind === "rider"
+                  ? { ...m.quote, author: customer }
+                  : m.quote,
+            }));
+          }
           cursor = messages.at(-1)?.seq || 0;
         } while (page.messages.length === 100 && !controller.signal.aborted);
         lastSync = started;

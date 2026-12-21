@@ -11,6 +11,7 @@ export interface Query {
 type Store = Query & { tx<T>(fn: (q: Query) => Promise<T>): Promise<T> };
 const schema = [
   "CREATE TABLE IF NOT EXISTS customers(cs_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), created_at timestamptz NOT NULL DEFAULT now())",
+  "ALTER TABLE customers ADD COLUMN IF NOT EXISTS display_name text, ADD COLUMN IF NOT EXISTS name_refresh_at timestamptz",
   `CREATE TABLE IF NOT EXISTS customer_identities(
     provider text NOT NULL, identifier text NOT NULL, cs_id uuid NOT NULL REFERENCES customers(cs_id),
     verified_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(provider,identifier), UNIQUE(cs_id,provider))`,

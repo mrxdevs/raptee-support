@@ -231,8 +231,15 @@ export function ChatMedia({
         />
       ) : (
         <div className="voice">
-          <img loading="lazy" alt="Audio waveform" src={url(id, true)} />
+          {c.type === "audio" && c.source !== "file" && (
+            <img loading="lazy" alt="Audio waveform" src={url(id, true)} />
+          )}
           <audio
+            aria-label={
+              c.type === "audio" && c.source === "recording"
+                ? "Voice note"
+                : "Audio"
+            }
             ref={playback}
             controls
             preload="metadata"
@@ -261,7 +268,13 @@ export function ChatMedia({
   );
 }
 
-type Selected = { file: File; url: string; id?: string; uploaded?: boolean };
+type Selected = {
+  file: File;
+  url: string;
+  id?: string;
+  uploaded?: boolean;
+  recorded?: boolean;
+};
 type Policy = { url: string; fields: Record<string, string> };
 async function transfer(
   file: File,
@@ -398,7 +411,7 @@ export function useMediaDraft(item: Ticket) {
     setMenu(false);
     setRecording(false);
   }
-  function add(incoming: File[], kind: FileKind) {
+  function add(incoming: File[], kind: FileKind, recorded = false) {
     if (!incoming.length) return;
     if (files.length + incoming.length > (kind === "photo" ? 5 : 1)) {
       setProblem("Choose up to five photos, one video or one audio file.");
@@ -425,7 +438,7 @@ export function useMediaDraft(item: Ticket) {
     const next = incoming.map((file) => {
       const url = URL.createObjectURL(file);
       urls.current.add(url);
-      return { file, url };
+      return { file, url, recorded };
     });
     setFiles([...files, ...next]);
   }
@@ -454,6 +467,7 @@ export function useMediaDraft(item: Ticket) {
         add(
           [new File(chunks, "voice", { type: r.mimeType.split(";")[0] })],
           "audio",
+          true,
         );
       };
       r.start();
@@ -569,6 +583,13 @@ export function useMediaDraft(item: Ticket) {
         ids.push(f.id!);
       }
       ctrl.signal.throwIfAborted();
+      if (mode === "audio")
+        return {
+          type: mode,
+          ids,
+          caption: caption.trim(),
+          source: files[0].recorded ? "recording" : "file",
+        };
       return { type: mode, ids, caption: caption.trim() };
     } finally {
       setStatus("");
