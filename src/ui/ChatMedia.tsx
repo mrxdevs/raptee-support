@@ -10,11 +10,46 @@ import {
 import type { Ticket } from "../chat/types";
 import { LocationMap } from "./LocationMap";
 
+function usePlaceName(point: Pin | null, visible = true) {
+  const [match, setMatch] = useState({ key: "", label: "" });
+  const lat = point?.lat,
+    lng = point?.lng;
+  const automatic =
+    !point?.title ||
+    ["Pinned location", "Current location", "Shared location"].includes(
+      point.title,
+    );
+  const key = lat + "," + lng;
+  useEffect(() => {
+    if (!visible || !automatic || lat == null || lng == null) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const { placeName } = await import("./placeName");
+        const label = await placeName(lat, lng, ctrl.signal);
+        if (!ctrl.signal.aborted) setMatch({ key, label });
+      } catch {
+        // The pin and map link remain usable without map labels.
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [lat, lng, key, automatic, visible]);
+  return (
+    (automatic && match.key === key && match.label) ||
+    point?.title ||
+    "Shared location"
+  );
+}
+
 function MapPreview({ point, message }: { point: Pin; message: string }) {
   const [src, setSrc] = useState("");
   const [fallback, setFallback] = useState(false);
   const card = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
+  const title = usePlaceName(point, visible);
   useEffect(() => {
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -84,7 +119,18 @@ function MapPreview({ point, message }: { point: Pin; message: string }) {
       ) : (
         <div className="map-pin" aria-hidden="true" />
       )}
-      <strong>{point.title || "Shared location"}</strong>
+      <strong>{title}</strong>
+      {src && title.startsWith("Near ") && (
+        <small>
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noreferrer"
+          >
+            © OpenStreetMap
+          </a>
+        </small>
+      )}
       <a
         target="_blank"
         rel="noopener noreferrer"
@@ -287,6 +333,7 @@ export function useMediaDraft(item: Ticket) {
   const [mode, setMode] = useState<FileKind | "location" | null>(null);
   const [files, setFiles] = useState<Selected[]>([]);
   const [point, setPoint] = useState<Pin | null>(null);
+  const locationTitle = usePlaceName(point);
   const [status, setStatus] = useState(""),
     [problem, setProblem] = useState(""),
     [menu, setMenu] = useState(false);
@@ -464,7 +511,8 @@ export function useMediaDraft(item: Ticket) {
   const canSend = mode === "location" ? !!point && !status : files.length > 0;
   async function prepare(caption: string): Promise<Content> {
     if (!mode || !canSend) throw Error("Complete the preview first.");
-    if (mode === "location") return { type: mode, pin: point! };
+    if (mode === "location")
+      return { type: mode, pin: { ...point!, title: locationTitle } };
     const ctrl = new AbortController();
     job.current = ctrl;
     setStatus("Preparing attachment…");
@@ -552,7 +600,7 @@ export function useMediaDraft(item: Ticket) {
               <>
                 <div className="pin-actions">
                   <span>
-                    {point ? point.title : "Tap the map to drop a pin"}
+                    {point ? locationTitle : "Tap the map to drop a pin"}
                   </span>
                   <button
                     type="button"
