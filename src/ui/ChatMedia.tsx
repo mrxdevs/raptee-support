@@ -8,18 +8,35 @@ import {
   type Pin,
 } from "../chat/content";
 import type { Ticket } from "../chat/types";
+import { LocationMap } from "./LocationMap";
 
-function MapPreview({ point, message }: { point: Pin; message?: string }) {
+function MapPreview({ point, message }: { point: Pin; message: string }) {
   const [src, setSrc] = useState("");
   const [fallback, setFallback] = useState(false);
-  const [external, setExternal] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(card.current!);
+    return () => observer.disconnect();
+  }, []);
+
   const { lat, lng } = point;
   useEffect(() => {
+    if (!visible) return;
     const ctrl = new AbortController();
     let url = "";
     setSrc("");
     setFallback(false);
-    setExternal(false);
+
     const timer = setTimeout(async () => {
       try {
         const result = await fetch("/api/chat-map", {
@@ -28,7 +45,7 @@ function MapPreview({ point, message }: { point: Pin; message?: string }) {
             "Content-Type": "application/json",
             "X-Support-Surface": surface(),
           },
-          body: JSON.stringify(message ? { message } : { draft: point }),
+          body: JSON.stringify({ message }),
           signal: ctrl.signal,
         });
         if (
@@ -48,53 +65,26 @@ function MapPreview({ point, message }: { point: Pin; message?: string }) {
       } catch {
         if (!ctrl.signal.aborted) setFallback(true);
       }
-    }, 400);
+    }, 0);
     return () => {
       clearTimeout(timer);
       ctrl.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [message, lat, lng]);
+  }, [message, lat, lng, visible]);
   return (
-    <div className="location-preview">
-      {src && (
+    <div className="location-preview" ref={card}>
+      {src ? (
         <div className="map-pin">
           <img src={src} alt="Map of the shared point" />
-          <span aria-hidden="true">●</span>
+          <i className="location-marker" aria-hidden="true" />
         </div>
+      ) : fallback ? (
+        <LocationMap point={point} />
+      ) : (
+        <div className="map-pin" aria-hidden="true" />
       )}
       <strong>{point.title || "Shared location"}</strong>
-      {fallback &&
-        (external ? (
-          <iframe
-            title="Shared point on OpenStreetMap"
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            src={
-              "https://www.openstreetmap.org/export/embed.html?layer=mapnik&bbox=" +
-              encodeURIComponent(
-                [lng - 0.005, lat - 0.003, lng + 0.005, lat + 0.003].join(","),
-              ) +
-              "&marker=" +
-              encodeURIComponent(lat + "," + lng)
-            }
-          />
-        ) : (
-          <button type="button" onClick={() => setExternal(true)}>
-            Preview pin with OpenStreetMap ↗
-          </button>
-        ))}
-      <small>
-        {lat.toFixed(5)}, {lng.toFixed(5)} ·{" "}
-        {point.accuracy === null
-          ? "Manual pin"
-          : "±" + Math.round(point.accuracy) + " m"}{" "}
-        ·{" "}
-        {new Date(point.captured).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}
-      </small>
       <a
         target="_blank"
         rel="noopener noreferrer"
@@ -295,12 +285,8 @@ async function duration(file: Selected, kind: FileKind) {
 }
 export function useMediaDraft(item: Ticket) {
   const [mode, setMode] = useState<FileKind | "location" | null>(null);
-  const [files, setFiles] = useState<Selected[]>([]),
-    [title, setTitle] = useState(""),
-    [coords, setCoords] = useState(["", ""]);
-  const [fix, setFix] = useState<{ accuracy: number | null; captured: string }>(
-    { accuracy: null, captured: "" },
-  );
+  const [files, setFiles] = useState<Selected[]>([]);
+  const [point, setPoint] = useState<Pin | null>(null);
   const [status, setStatus] = useState(""),
     [problem, setProblem] = useState(""),
     [menu, setMenu] = useState(false);
@@ -311,6 +297,36 @@ export function useMediaDraft(item: Ticket) {
     generation = useRef(0),
     job = useRef<AbortController | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const panel = popup.current;
+    if (!panel) {
+      setMenu(false);
+      return;
+    }
+    const dismiss = (event: Event) => {
+      const target = event.target as Node;
+      if (!panel.contains(target) && !trigger.current?.contains(target))
+        setMenu(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenu(false);
+        trigger.current?.focus();
+      }
+    };
+    panel.querySelector("button")?.focus({ preventScroll: true });
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menu]);
   function stop() {
     const r = recorder.current;
     if (r && r.state !== "inactive") r.stop();
@@ -328,8 +344,7 @@ export function useMediaDraft(item: Ticket) {
   function clear() {
     release();
     setFiles([]);
-    setTitle("");
-    setCoords(["", ""]);
+    setPoint(null);
     setMode(null);
     setProblem("");
     setStatus("");
@@ -417,20 +432,25 @@ export function useMediaDraft(item: Ticket) {
     setMode("location");
     setMenu(false);
     setProblem("");
+  }
+  function findPosition() {
+    setProblem("");
     setStatus("Finding location…");
     const current = ++generation.current;
     const failed = () => {
       if (current === generation.current) {
         setStatus("");
-        setProblem("Location unavailable. Enter coordinates manually.");
+        setProblem("Location unavailable. Tap the map to choose a point.");
       }
     };
     if (!navigator.geolocation) return failed();
     navigator.geolocation.getCurrentPosition(
       (p) => {
         if (current === generation.current) {
-          setCoords([String(p.coords.latitude), String(p.coords.longitude)]);
-          setFix({
+          setPoint({
+            lat: p.coords.latitude,
+            lng: p.coords.longitude,
+            title: "Current location",
             accuracy: p.coords.accuracy,
             captured: new Date(p.timestamp).toISOString(),
           });
@@ -441,12 +461,7 @@ export function useMediaDraft(item: Ticket) {
       { timeout: 12000, maximumAge: 0, enableHighAccuracy: true },
     );
   }
-  const [lat, lng] = coords.map(Number);
-  const point =
-    coords.every((s) => s.trim()) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
-      ? { lat, lng, title: title.trim() || "Shared location", ...fix }
-      : null;
-  const canSend = mode === "location" ? !!point : files.length > 0;
+  const canSend = mode === "location" ? !!point && !status : files.length > 0;
   async function prepare(caption: string): Promise<Content> {
     if (!mode || !canSend) throw Error("Complete the preview first.");
     if (mode === "location") return { type: mode, pin: point! };
@@ -512,6 +527,7 @@ export function useMediaDraft(item: Ticket) {
     }
   }
   function choose(kind: FileKind) {
+    setMenu(false);
     const el = picker.current!;
     el.accept = formats[kind].join(",");
     el.multiple = kind === "photo";
@@ -523,29 +539,6 @@ export function useMediaDraft(item: Ticket) {
     return (
       <div className="attach-area">
         <input hidden aria-label="Select attachment" type="file" ref={picker} />
-        {menu && (
-          <div className="attach-menu">
-            <button type="button" onClick={locate}>
-              Location
-            </button>
-            <button type="button" onClick={() => choose("photo")}>
-              Photos
-            </button>
-            <button type="button" onClick={() => choose("video")}>
-              Video
-            </button>
-            <button type="button" onClick={() => choose("audio")}>
-              Audio file
-            </button>
-            <button type="button" onClick={record}>
-              Record voice
-            </button>
-            <small>
-              Up to 5 photos · 10 MB each. Video · 60 sec, 50 MB. Audio · 3 min,
-              10 MB. Sent attachments and pins are kept indefinitely by default.
-            </small>
-          </div>
-        )}
         {mode && (
           <div className="attachment-draft">
             <div>
@@ -557,44 +550,28 @@ export function useMediaDraft(item: Ticket) {
             </div>
             {mode === "location" ? (
               <>
-                <input
-                  aria-label="Location title"
-                  maxLength={80}
-                  placeholder="Title, e.g. North gate"
-                  value={title}
-                  disabled={busy}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-                <div className="coord">
-                  {coords.map((s, i) => (
-                    <input
-                      key={i}
-                      type="number"
-                      step="any"
-                      disabled={busy}
-                      placeholder={i ? "Longitude" : "Latitude"}
-                      aria-label={i ? "Longitude" : "Latitude"}
-                      value={s}
-                      onChange={(e) => {
-                        generation.current++;
-                        setStatus("");
-                        setProblem("");
-                        setCoords(
-                          coords.map((v, j) => (j === i ? e.target.value : v)),
-                        );
-                        setFix({
-                          accuracy: null,
-                          captured: new Date().toISOString(),
-                        });
-                      }}
-                    />
-                  ))}
+                <div className="pin-actions">
+                  <span>
+                    {point ? point.title : "Tap the map to drop a pin"}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy || !!status}
+                    onClick={findPosition}
+                  >
+                    Use current location
+                  </button>
                 </div>
-                {point && <MapPreview point={point} />}
-                <small>
-                  One-time pin. Opening an external map shares this point with
-                  the map provider.
-                </small>
+                <LocationMap
+                  point={point}
+                  disabled={busy}
+                  onPick={(pin) => {
+                    generation.current++;
+                    setProblem("");
+                    setStatus("");
+                    setPoint(pin);
+                  }}
+                />
               </>
             ) : (
               <>
@@ -644,6 +621,9 @@ export function useMediaDraft(item: Ticket) {
               </>
             )}
             {status && <small role="status">{status}</small>}
+            <small>
+              Sent attachments and pins are kept indefinitely by default.
+            </small>
           </div>
         )}
         {problem && <small role="alert">{problem}</small>}
@@ -653,10 +633,79 @@ export function useMediaDraft(item: Ticket) {
   return {
     mode,
     canSend,
+    record,
     clear,
     controls,
     prepare,
     menu,
+    trigger,
+    popup: menu && (
+      <div
+        ref={popup}
+        id="attachment-options"
+        role="group"
+        aria-label="Attachments"
+        className="attach-menu"
+      >
+        <button
+          type="button"
+          onClick={() => choose("photo")}
+          title="Up to 5 photos · 10 MB each"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="#429eff">
+            <path
+              fillRule="evenodd"
+              d="M6 3h14a2 2 0 0 1 2 2v13H6zM8 16h12l-4-6-3 4-2-2zM9 8a1.6 1.6 0 1 0 3.2 0A1.6 1.6 0 1 0 9 8"
+            />
+            <path d="M2 7h2v13h14v2H4a2 2 0 0 1-2-2z" />
+          </svg>
+          Photos
+        </button>
+        <button
+          type="button"
+          onClick={() => choose("video")}
+          title="Up to 60 seconds · 50 MB"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="#ff5799">
+            <rect x="2" y="5" width="14" height="14" rx="3" />
+            <path d="M17 10l5-4v12l-5-4z" />
+          </svg>
+          Video
+        </button>
+        <button
+          type="button"
+          onClick={() => choose("audio")}
+          title="Up to 3 minutes · 10 MB"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="#ff934f">
+            <path d="M2 12a10 10 0 0 1 20 0v6a3 3 0 0 1-3 3h-3v-9h4a8 8 0 0 0-16 0h4v9H5a3 3 0 0 1-3-3z" />
+          </svg>
+          Audio file
+        </button>
+        <button type="button" onClick={record} title="Record up to 3 minutes">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="#b396ff">
+            <rect x="9" y="2" width="6" height="13" rx="3" />
+            <path
+              d="M5 11a7 7 0 0 0 14 0M12 18v4"
+              fill="none"
+              stroke="#b396ff"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            />
+          </svg>
+          Record voice
+        </button>
+        <button type="button" onClick={locate} title="Share a one-time pin">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="#25d5a1">
+            <path
+              fillRule="evenodd"
+              d="M12 22S4 15 4 10a8 8 0 1 1 16 0c0 5-8 12-8 12zm0-15a3 3 0 1 0 0 6 3 3 0 1 0 0-6"
+            />
+          </svg>
+          Location
+        </button>
+      </div>
+    ),
     toggle: () => {
       setProblem("");
       setMenu(!menu);

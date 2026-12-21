@@ -13,7 +13,7 @@ The message body contains a generic label. The server encrypts the title, coordi
 - Run with `AUTH_MODE=preview`, local PostgreSQL or PGlite, a fixed SESSION_SECRET and no live credentials. Set `PREVIEW_MEDIA_DIR` to a private local directory outside public assets. The default is `.data/chat-files`.
 - Install FFmpeg and FFprobe on PATH or configure `FFMPEG_PATH` and `FFPROBE_PATH`. The runtime Docker image includes FFmpeg. Preview mode accepts raw uploads only for local testing and bypasses S3 and malware scanning. Never expose preview mode to untrusted uploads.
 - Run `npm test`. Set FFMPEG_PATH to enable the synthetic video and audio integration test. Run `npm run check` and `npm run build`. Test attachments in a public reply, refresh, open the same conversation as the recipient and check isolation from a different rider.
-- A location card supports manual coordinates or a one-time GPS fix. With Amazon Location off, the user can explicitly load OpenStreetMap or open Google Maps. External map providers receive coordinates when used. No live tracking.
+- Choose a point on the map or request a one-time GPS fix. The picker and previews with Amazon Location disabled request OpenStreetMap tiles for the visible area. The browser draws the pin locally. Configured Amazon Location previews use the server. Opening the Google Maps link shares the precise point with Google. No live tracking.
 
 ## AWS preparation before deploying
 

@@ -125,3 +125,45 @@ test("one timeline, private notes, quotes and role receipts", async () => {
   await acknowledge(a, id, [last.id], true);
   assert.equal((await list(a))[0].unread, 1);
 });
+
+test("agent ownership and quotes follow the sender, even for identical names", async () => {
+  const r = { ...rider, tenant: randomUUID() };
+  const a = { ...agent, tenant: r.tenant };
+  const teammate = { ...a, sub: "a2" };
+  const id = await createCase(r, "Support", "Question", randomUUID());
+  await send(a, id, "First", false, randomUUID());
+  const first = (await history(teammate, id, 0)).messages[1];
+  assert.equal(first.mine, false);
+  assert.equal(first.author, a.name);
+  assert.ok(!("sender" in first));
+  await send(teammate, id, "Second", false, randomUUID(), first.id);
+  const own = (await history(teammate, id, 2)).messages[0];
+  assert.equal(own.mine, true);
+  assert.equal(own.quote?.mine, false);
+  const other = (await history(a, id, 2)).messages[0];
+  assert.equal(other.mine, false);
+  assert.equal(other.quote?.mine, true);
+});
+
+test("rider sees individual agent names and owns only rider replies", async () => {
+  const r = { ...rider, tenant: randomUUID() };
+  const a = { ...agent, tenant: r.tenant };
+  const teammate = { ...a, sub: "a2", name: "Second agent" };
+  const id = await createCase(r, "Support", "Question", randomUUID());
+  const question = (await history(r, id, 0)).messages[0];
+  await send(a, id, "Checking", false, randomUUID(), question.id);
+  await send(teammate, id, "Handoff", true, randomUUID());
+  await send(teammate, id, "Update", false, randomUUID());
+  const messages = (await history(r, id, 0)).messages;
+  assert.deepEqual(messages.map((m) => [m.author, m.mine]), [
+    [r.name, true],
+    [a.name, false],
+    [teammate.name, false],
+  ]);
+  assert.equal(messages[1].quote?.mine, true);
+  await send(r, id, "Thanks", false, randomUUID(), messages[2].id);
+  const reply = (await history(r, id, 3)).messages[0];
+  assert.equal(reply.mine, true);
+  assert.equal(reply.quote?.author, teammate.name);
+  assert.equal(reply.quote?.mine, false);
+});

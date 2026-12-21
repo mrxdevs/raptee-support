@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Knowledge } from "./sections/Knowledge";
 import { Customers } from "./sections/Customers";
 import { Admin } from "./sections/Admin";
@@ -20,7 +21,19 @@ const sections = [
   "Proactive insights",
 ] as const;
 export type Section = (typeof sections)[number];
-const icons = ["▦", "▤", "▧", "♧", "▥", "▥", "⚙", "⇄", "♧", "◎"];
+const icons = [
+  "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  "M3 13l3-9h12l3 9v7H3z M3 13h5l2 3h4l2-3h5",
+  "M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4z M15 8v1m0 3v1m0 3v1",
+  "M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 20c0-8 16-8 16 0 M18 5q5 3 0 6 M20 15q2 1 2 5",
+  "M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14",
+  "M4 4v16h17 M9 16v-5m5 5V5m5 11V9",
+  "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M9 12l2 2 4-5",
+  "M3 8h17l-4-4 M21 16H4l4 4",
+  "M3 14v-2a9 9 0 1 1 18 0v5q0 4-6 4 M3 12h4v6H3z M17 12h4v6h-4z",
+  "M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z M10 21h4",
+];
+const navKey = "raptee.agent.navCollapsed";
 export function AgentNavigation({
   section,
   choose,
@@ -28,8 +41,21 @@ export function AgentNavigation({
   section: Section;
   choose: (s: Section) => void;
 }) {
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setCollapsed(localStorage.getItem(navKey) === "true");
+    } catch {
+      // Storage can be disabled in private browsing.
+    }
+  }, []);
+  const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
   return (
-    <nav className="agent-nav" aria-label="Workspace navigation">
+    <nav
+      className="agent-nav"
+      aria-label="Workspace navigation"
+      data-collapsed={collapsed}
+    >
       <label className="nav-compact">
         Workspace{" "}
         <select
@@ -43,20 +69,68 @@ export function AgentNavigation({
         </select>
       </label>
       <div className="nav-full">
+        <div className="nav-heading">
+          <span className="meta-label">WORKSPACE</span>
+          <button
+            type="button"
+            className="nav-toggle"
+            aria-label={label}
+            title={label}
+            aria-expanded={!collapsed}
+            onClick={() => {
+              setCollapsed(!collapsed);
+              try {
+                localStorage.setItem(navKey, String(!collapsed));
+              } catch {
+                // The toggle still works for this visit.
+              }
+            }}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2" y="4" width="20" height="16" rx="3" />
+              <path d="M9 4v16" />
+              <path d={collapsed ? "M14 9l3 3-3 3" : "M17 9l-3 3 3 3"} />
+            </svg>
+          </button>
+        </div>
         {sections.map((s, i) => (
-          <div key={s}>
-            {(i === 0 || i === 6 || i === 8) && (
+          <div key={s} className={i === 6 || i === 8 ? "nav-group" : undefined}>
+            {(i === 6 || i === 8) && (
               <p className="meta-label">
-                {i === 0 ? "WORKSPACE" : i === 6 ? "MANAGEMENT" : "EXTENSIONS"}
+                {i === 6 ? "MANAGEMENT" : "EXTENSIONS"}
               </p>
             )}
             <button
+              aria-label={s}
+              title={collapsed ? s : undefined}
               className={section === s ? "chosen" : ""}
               aria-current={section === s ? "page" : undefined}
               onClick={() => choose(s)}
             >
-              <span aria-hidden="true">{icons[i]}</span>
-              {s}
+              <svg
+                aria-hidden="true"
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d={icons[i]} />
+              </svg>
+              <span>{s}</span>
             </button>
           </div>
         ))}

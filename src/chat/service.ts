@@ -75,16 +75,16 @@ export async function history(
   const rows = await q.query<Message>(
     `WITH timeline AS (
        SELECT id,row_number() OVER(ORDER BY created_at,seq,id)::int AS seq,
-         kind,author,body,channel,created_at,reply_to,delivered_at,read_at,CASE WHEN expires_at IS NULL OR expires_at>now() THEN content END AS content,coalesce(expires_at<=now(),false) AS expired
+         kind,author,(kind=$4 AND sender=$5) AS mine,body,channel,created_at,reply_to,delivered_at,read_at,CASE WHEN expires_at IS NULL OR expires_at>now() THEN content END AS content,coalesce(expires_at<=now(),false) AS expired
        FROM messages WHERE case_id IN (${scope})
          AND (kind IN ('agent','rider') OR ($2 AND kind='note'))
      )
      SELECT m.*, CASE WHEN parent.id IS NOT NULL THEN json_build_object(
-       'id',parent.id,'kind',parent.kind,'author',parent.author,'body',left(parent.body,140)
+       'id',parent.id,'kind',parent.kind,'author',parent.author,'mine',parent.mine,'body',left(parent.body,140)
      ) END AS quote
      FROM timeline m LEFT JOIN timeline parent ON parent.id=m.reply_to AND parent.kind IN ('agent','rider')
      WHERE m.seq>$3 ORDER BY m.seq LIMIT 100`,
-    [id, a.role === "agent" && staffView, after],
+    [id, a.role === "agent" && staffView, after, a.role, a.sub],
   );
   const receipts = after
     ? (

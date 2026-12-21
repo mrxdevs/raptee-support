@@ -45,7 +45,14 @@ export type Message = {
   expired?: boolean;
   id: string;
   channel?: string | null;
-  quote?: { id: string; kind: Role; author: string; body: string } | null;
+  mine: boolean;
+  quote?: {
+    id: string;
+    kind: Role;
+    author: string;
+    body: string;
+    mine: boolean;
+  } | null;
   reply_to?: string | null;
   delivered_at?: string | null;
   read_at?: string | null;

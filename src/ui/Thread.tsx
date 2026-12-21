@@ -1,7 +1,20 @@
-import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Message, Ticket, Role } from "../chat/types";
 import { ChatMedia, useMediaDraft } from "./ChatMedia";
 import { api } from "./api";
+import {
+  dayLabel,
+  replyThreshold,
+  swipeOffset,
+  swipeReply,
+} from "./conversation";
 export function Thread({
   item,
   messages,
@@ -34,7 +47,17 @@ export function Thread({
     [error, setError] = useState(""),
     [quick, setQuick] = useState(false);
   const [quote, setQuote] = useState<Message | null>(null);
-  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const swipe = useRef<{ x: number; y: number; pointer: number } | null>(null);
+  function resetSwipe(e: React.PointerEvent<HTMLDivElement>) {
+    const start = swipe.current;
+    if (start?.pointer !== e.pointerId) return;
+    swipe.current = null;
+    const el = e.currentTarget;
+    el.style.removeProperty("--swipe-x");
+    el.style.removeProperty("--swipe-progress");
+    el.removeAttribute("data-swipe");
+    return start;
+  }
   function reply(m: Message) {
     setNote(false);
     setQuote(m);
@@ -69,6 +92,26 @@ export function Thread({
   const mode = note ? "note" : "reply",
     body = drafts[mode],
     staff = role === "agent";
+  // Older browsers need explicit sizing on draft edits and width changes.
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el || el.hidden || CSS.supports("field-sizing", "content")) return;
+    let width = -1;
+    const resize = () => {
+      const scroll = el.scrollTop;
+      el.style.height = "auto";
+      el.style.height = el.scrollHeight + "px";
+      el.scrollTop = scroll;
+    };
+    resize();
+    const observer = new ResizeObserver(([entry]) => {
+      if (width === entry.contentRect.width) return;
+      width = entry.contentRect.width;
+      resize();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [body, media.mode, note]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [messages.length]);
@@ -248,9 +291,13 @@ export function Thread({
         )}
       </div>
       <div ref={log} className="history" role="log" aria-label="Conversation">
-        <div className="date">Conversation history</div>
-        {messages.map((m) => {
-          const own = m.kind === role,
+        {messages.map((m, index) => {
+          const date = new Date(m.created_at);
+          const firstOfDay =
+            !index ||
+            new Date(messages[index - 1].created_at).toDateString() !==
+              date.toDateString();
+          const own = m.mine,
             parent =
               m.quote ??
               (m.reply_to
@@ -262,83 +309,123 @@ export function Thread({
               ? "Delivered"
               : "Sent";
           return (
-            <div
-              id={m.id}
-              key={m.id}
-              className={"msg " + m.kind + (own ? " outgoing" : "")}
-              onTouchStart={(e) => {
-                const t = e.touches[0];
-                swipe.current = { x: t.clientX, y: t.clientY };
-              }}
-              onTouchEnd={(e) => {
-                const t = e.changedTouches[0],
-                  start = swipe.current;
-                swipe.current = null;
-                if (
-                  start &&
-                  m.kind !== "note" &&
-                  t.clientX - start.x > 55 &&
-                  Math.abs(t.clientY - start.y) < 35
-                )
-                  reply(m);
-              }}
-            >
-              {m.kind === "note" ? (
-                <div className="by">Internal note · {m.author}</div>
-              ) : (
-                !own && <div className="by">{m.author}</div>
-              )}
-              <div className="bubble">
-                {parent && (
-                  <button
-                    type="button"
-                    className="quote"
-                    onClick={() =>
-                      document
-                        .getElementById(parent.id)
-                        ?.scrollIntoView({ block: "center" })
-                    }
-                  >
-                    <b>{parent.kind === role ? "You" : parent.author}</b>
-                    {parent.body.slice(0, 140)}
-                  </button>
-                )}
-                {m.expired ? (
-                  "Attachment expired"
-                ) : m.content ? (
-                  <ChatMedia content={m.content} message={m.id} />
+            <Fragment key={m.id}>
+              {firstOfDay && <div className="date">{dayLabel(date)}</div>}
+              <div
+                id={m.id}
+                className={
+                  "msg " +
+                  (staff && m.kind === "agent" && !own ? "teammate" : m.kind) +
+                  (own ? " outgoing" : "")
+                }
+                onPointerDown={(e) => {
+                  if (
+                    swipe.current ||
+                    !e.isPrimary ||
+                    e.button !== 0 ||
+                    m.kind === "note" ||
+                    (e.target as HTMLElement).closest(
+                      "button,a,audio,video,input",
+                    )
+                  )
+                    return;
+                  swipe.current = {
+                    x: e.clientX,
+                    y: e.clientY,
+                    pointer: e.pointerId,
+                  };
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  const start = swipe.current;
+                  if (start?.pointer !== e.pointerId) return;
+                  const x = swipeOffset(
+                    own,
+                    e.clientX - start.x,
+                    e.clientY - start.y,
+                  );
+                  const el = e.currentTarget;
+                  const progress = Math.min(1, Math.abs(x) / replyThreshold);
+                  el.dataset.swipe = progress === 1 ? "ready" : "dragging";
+                  el.style.setProperty("--swipe-x", x + "px");
+                  el.style.setProperty("--swipe-progress", String(progress));
+                }}
+                onPointerCancel={resetSwipe}
+                onLostPointerCapture={resetSwipe}
+                onPointerUp={(e) => {
+                  const start = resetSwipe(e);
+                  if (
+                    start &&
+                    swipeReply(own, e.clientX - start.x, e.clientY - start.y)
+                  )
+                    reply(m);
+                }}
+              >
+                {m.kind === "note" ? (
+                  <div className="by">Internal note · {m.author}</div>
                 ) : (
-                  m.body
+                  !own && (
+                    <div className="by">
+                      {m.author}
+                      {m.kind === "agent" && " · Agent"}
+                    </div>
+                  )
                 )}
-              </div>
-              <div className="time">
-                {new Date(m.created_at).toLocaleString(undefined, {
-                  month: "short",
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-                {own && (
-                  <span
-                    className={"ticks " + state}
-                    aria-label={state}
-                    title={state}
+                <div className="bubble">
+                  {parent && (
+                    <button
+                      type="button"
+                      className="quote"
+                      onClick={() =>
+                        document
+                          .getElementById(parent.id)
+                          ?.scrollIntoView({ block: "center" })
+                      }
+                    >
+                      <b>{parent.mine ? "You" : parent.author}</b>
+                      {parent.body.slice(0, 140)}
+                    </button>
+                  )}
+                  {m.expired ? (
+                    "Attachment expired"
+                  ) : m.content ? (
+                    <ChatMedia content={m.content} message={m.id} />
+                  ) : (
+                    m.body
+                  )}
+                </div>
+                <div className="time">
+                  <time
+                    dateTime={date.toISOString()}
+                    title={date.toLocaleString()}
                   >
-                    {m.delivered_at ? "✓✓" : "✓"}
-                    <span className="receipt-text">{state}</span>
-                  </span>
-                )}
-                {m.kind !== "note" && (
-                  <button
-                    className="reply-link"
-                    type="button"
-                    onClick={() => reply(m)}
-                  >
-                    ↩ Reply
-                  </button>
-                )}
+                    {date.toLocaleTimeString(undefined, {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </time>
+                  {own && (
+                    <span
+                      className={"ticks " + state}
+                      aria-label={state}
+                      title={state}
+                    >
+                      {m.delivered_at ? "✓✓" : "✓"}
+                      <span className="receipt-text">{state}</span>
+                    </span>
+                  )}
+                  {m.kind !== "note" && (
+                    <button
+                      className="reply-link"
+                      type="button"
+                      onClick={() => reply(m)}
+                    >
+                      ↩ Reply
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
+            </Fragment>
           );
         })}
         <div ref={end} />
@@ -374,55 +461,152 @@ export function Thread({
             >
               ×
             </button>
-            <b>{quote.kind === role ? "You" : quote.author}</b>
+            <b>{quote.mine ? "You" : quote.author}</b>
             {quote.body.slice(0, 120)}
           </div>
         )}
         {!note && media.controls(busy)}
-        <textarea
-          ref={input}
-          aria-label="Message"
-          hidden={!note && media.mode === "location"}
-          maxLength={!note && media.mode ? 500 : 4000}
-          disabled={busy}
-          placeholder={
-            note
-              ? "Write a private team note…"
-              : media.mode
-                ? "Add a caption…"
-                : "Write a message…"
-          }
-          value={body}
-          onChange={(e) => setDrafts({ ...drafts, [mode]: e.target.value })}
-        />
         {error && <p role="alert">{error}</p>}
         <div className="compose-actions">
           {!note && !media.mode && (
             <button
               type="button"
               aria-expanded={media.menu}
-              className="attach-open"
+              aria-controls={media.menu ? "attachment-options" : undefined}
+              ref={media.trigger}
+              aria-label="Attach"
+              title="Attach"
+              className="compose-icon"
               disabled={busy}
-              onClick={media.toggle}
+              onClick={() => {
+                setQuick(false);
+                media.toggle();
+              }}
             >
-              ＋ Attach
+              <svg
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M18 9v7a6 6 0 0 1-12 0V6a4 4 0 0 1 8 0v10a2 2 0 0 1-4 0V7" />
+              </svg>
             </button>
           )}
-          {staff && !note ? (
-            <button type="button" onClick={() => setQuick(!quick)}>
-              Quick replies
+          {!note && media.popup}
+          {staff && !note && media.mode !== "location" && (
+            <button
+              type="button"
+              className="compose-icon"
+              aria-label="Quick replies"
+              title="Quick replies"
+              aria-expanded={quick}
+              onClick={() => setQuick(!quick)}
+            >
+              <svg
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M6 3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-8l-6 4v-5a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3Z M7 8h10M7 13h6" />
+              </svg>
+            </button>
+          )}
+          <textarea
+            rows={1}
+            ref={input}
+            aria-label="Message"
+            hidden={!note && media.mode === "location"}
+            maxLength={!note && media.mode ? 500 : 4000}
+            disabled={busy}
+            placeholder={
+              note
+                ? "Write a private team note…"
+                : media.mode
+                  ? "Add a caption…"
+                  : "Write a message…"
+            }
+            value={body}
+            title="Enter to send · Shift+Enter for a new line"
+            onKeyDown={(e) => {
+              if (
+                e.key !== "Enter" ||
+                e.shiftKey ||
+                e.altKey ||
+                e.ctrlKey ||
+                e.metaKey ||
+                e.nativeEvent.isComposing ||
+                e.nativeEvent.keyCode === 229
+              )
+                return;
+              e.preventDefault();
+              if (!e.repeat) e.currentTarget.form?.requestSubmit();
+            }}
+            onChange={(e) => setDrafts({ ...drafts, [mode]: e.target.value })}
+          />
+          {!note && !media.mode && !body.trim() ? (
+            <button
+              key="voice"
+              type="button"
+              className="primary chat-action"
+              title="Record voice message"
+              aria-label="Record voice message"
+              disabled={busy}
+              onClick={media.record}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="23"
+                height="23"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <rect x="9" y="2" width="6" height="13" rx="3" />
+                <path
+                  d="M5 11a7 7 0 0 0 14 0M12 18v4"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
             </button>
           ) : (
-            <span />
+            <button
+              key="send"
+              type="submit"
+              aria-label={note ? "Save note" : "Send message"}
+              title={note ? "Save note" : "Send message"}
+              disabled={
+                busy || (!note && media.mode ? !media.canSend : !body.trim())
+              }
+              className={note ? "primary" : "primary chat-action"}
+            >
+              {note ? (
+                "Save note"
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  width="23"
+                  height="23"
+                  aria-hidden="true"
+                  fill="currentColor"
+                >
+                  <path d="M2 3.2 22 12 2 20.8 2 14l13-2-13-2Z" />
+                </svg>
+              )}
+            </button>
           )}
-          <button
-            disabled={
-              busy || (!note && media.mode ? !media.canSend : !body.trim())
-            }
-            className="primary"
-          >
-            {note ? "Save note" : media.mode ? "Send ↑" : "Send message ↑"}
-          </button>
         </div>
         {quick && !note && (
           <div id="suggestions">

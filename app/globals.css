@@ -303,6 +303,8 @@ i {
   gap: 16px;
 }
 .date {
+  flex-shrink: 0;
+  font-weight: 600;
   font-size: 11px;
   color: #617879;
   text-align: center;
@@ -323,6 +325,12 @@ i {
 }
 .msg.agent {
   align-self: flex-end;
+}
+.teammate .by {
+  color: #006f70;
+}
+.teammate .bubble {
+  border-left: 3px solid #007775;
 }
 .msg.note {
   align-self: stretch;
@@ -770,10 +778,48 @@ main.agent-layout {
   margin: 1px 0;
   font-size: 13px;
 }
-.agent-nav button span {
-  width: 15px;
-  text-align: center;
+.agent-nav button svg {
+  flex-shrink: 0;
+}
+.nav-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.agent-nav .nav-toggle {
+  width: 32px;
+  height: 32px;
+  justify-content: center;
+  padding: 0;
   color: #527174;
+}
+.agent-nav .nav-heading .meta-label { margin-right: 0; }
+@media (min-width: 741px) {
+  main.agent-layout:has(> .agent-nav[data-collapsed="true"]) {
+    grid-template-columns: 60px 230px minmax(0, 1fr);
+  }
+  .agent-nav[data-collapsed="true"] {
+    padding: 20px 8px;
+    scrollbar-width: thin;
+  }
+  .agent-nav[data-collapsed="true"] .nav-full span,
+  .agent-nav[data-collapsed="true"] .meta-label { display: none; }
+  .agent-nav[data-collapsed="true"] .nav-heading,
+  .agent-nav[data-collapsed="true"] button {
+    justify-content: center;
+    min-height: 38px;
+    padding: 0;
+  }
+  .agent-nav[data-collapsed="true"] .nav-group {
+    border-top: 1px solid #dce5e4;
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+}
+@media (min-width: 1101px) {
+  main.agent-layout:has(> .agent-nav[data-collapsed="true"]) {
+    grid-template-columns: 60px minmax(214px, 19.93%) minmax(346px, 1fr) minmax(286px, 25.97%);
+  }
 }
 .agent-nav .chosen,
 .context-tabs button[aria-pressed="true"] {
@@ -1615,6 +1661,43 @@ main.direct-chat .thread {
 .msg {
   touch-action: pan-y;
   flex-shrink: 0;
+  transition: translate 210ms cubic-bezier(.2,.85,.28,1.16);
+}
+.msg[data-swipe] {
+  translate: var(--swipe-x) 0;
+  transition: none;
+  user-select: none;
+}
+.msg[data-swipe] .bubble {
+  position: relative;
+}
+.msg[data-swipe] .bubble::before {
+  content: "↩" / "";
+  position: absolute;
+  pointer-events: none;
+  top: 50%;
+  right: calc(100% + 10px);
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 20px;
+  color: #006f70;
+  background: #e0f1ef;
+  opacity: var(--swipe-progress);
+  transform: translateY(-50%) scale(var(--swipe-progress));
+}
+.msg.outgoing[data-swipe] .bubble::before {
+  right: auto;
+  left: calc(100% + 10px);
+}
+.msg[data-swipe="ready"] .bubble::before {
+  background: #007775;
+  color: white;
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg { transition: none; }
 }
 .reply-link {
   border: none;
@@ -1806,10 +1889,10 @@ main.direct-chat .thread {
 }
 
 /* Shared attachment composer and chat cards */
-.attach-menu, .draft-files, .coord, .photo-lightbox > div {
+.draft-files, .photo-lightbox > div {
   display:flex; gap:8px; align-items:center; flex-wrap:wrap;
 }
-.attach-menu, .attachment-draft {padding:10px; border-bottom:1px solid #dce5e4;}
+.attachment-draft {padding:10px; border-bottom:1px solid #dce5e4;}
 .attach-area button, .attach-open {font-size:12px;color:#006865;}
 .attachment-draft {max-height:34dvh; overflow:auto; font-size:13px; background:#f5f9f8; border-radius:12px 12px 0 0;}
 .attachment-draft>div:first-child {display:flex; align-items:center; justify-content:space-between; gap:6px; overflow-wrap:anywhere;}
@@ -1825,7 +1908,6 @@ main.direct-chat .thread {
 .location-preview {white-space:normal;}
 .location-preview a {font-weight:600;color:inherit;text-decoration:underline;}
 .map-pin {position:relative;}
-.map-pin span {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#c63225;font-size:25px;text-shadow:0 0 3px white;}
 .sent-media video {max-height:340px; border-radius:7px;}
 .photo-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;}
 .photo-grid.single {grid-template-columns:1fr;}
@@ -1835,9 +1917,132 @@ main.direct-chat .thread {
 .photo-grid span {position:absolute;inset:0;display:grid;place-items:center;background:#0007;color:white;font-size:24px;}
 dialog.photo-lightbox {width:fit-content;max-width:95vw;max-height:95dvh;}
 .photo-lightbox img {display:block;max-width:85vw;max-height:75dvh;object-fit:contain;margin-top:8px;}
-#composer .compose-actions {flex-wrap:wrap;gap:4px;}
-#composer:has(.attachment-draft) textarea {height:48px;min-height:0;}
+#composer .compose-actions {
+  flex-wrap: nowrap;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 4px 5px;
+}
+#composer .compose-actions button { flex-shrink: 0; }
+#composer .compose-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 44px;
+  padding: 0;
+  border-radius: 20px;
+}
+#composer:not(:has(.compose-tabs, .attachment-draft, .quote)) {
+  border-radius: 26px;
+}
 @media(max-width:540px){.attachment-draft input {font-size:16px;} .attach-menu button{min-height:44px;} .compose-actions button{padding:8px;}}
 
-.location-preview iframe {width:100%;height:165px;border:0;border-radius:7px;}
-.attach-menu small {flex-basis:100%;color:#496364;}
+#composer textarea:not([hidden]) {
+  display: block;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 11px 8px;
+  line-height: 22px;
+  min-height: 44px;
+  max-height: min(154px, 28dvh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#composer:focus-within {
+  border-color: #008584;
+  box-shadow: 0 0 0 2px #00858414;
+}
+#composer .compose-actions button:not(.primary) { border: 0; color: #006f70; }
+#composer .chat-action {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  padding: 0;
+  margin-left: auto;
+  background: #008578;
+}
+#composer .chat-action:hover:enabled { background: #006f65; }
+#composer .chat-action:active:enabled { transform: scale(.94); }
+.attachment-draft:has(.location-map) { max-height: 45dvh; }
+.pin-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+.pin-actions button { background: transparent; border: 0; font-weight: 600; }
+.location-map, .map-pin {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  border-radius: 9px;
+  background: #e6efeb;
+}
+.map-canvas { height: clamp(150px, 28dvh, 290px); }
+.attachment-draft .map-canvas:not(.leaflet-drag-target) { cursor: crosshair; }
+.location-preview .map-canvas, .location-preview .map-pin { height: 150px; }
+.map-pin img { height: 100%; object-fit: cover; }
+.location-preview .leaflet-control-attribution a { font-weight: 400; }
+.map-error { position:absolute; bottom:20px; left:8px; background:white; padding:4px; z-index:1001; }
+.location-marker {
+  width:24px; height:24px;
+}
+.location-marker::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  box-sizing:border-box;
+  border-radius:50% 50% 50% 0;
+  background:#d33c32;
+  border:2px solid white;
+  box-shadow:0 2px 5px #35201f55;
+  rotate:-45deg;
+}
+.location-marker::after { content:""; position:absolute; inset:7px; border-radius:50%; background:white; }
+.map-pin .location-marker { position:absolute; left:calc(50% - 12px); top:calc(50% - 28px); }
+#composer .attach-menu {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 0;
+  z-index: 5;
+  width: 184px;
+  max-height: min(55dvh, 270px);
+  overflow-y: auto;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid #dce5e4;
+  border-radius: 16px;
+  box-shadow: 0 6px 22px #0b252d1a;
+}
+#composer .compose-actions .attach-menu button {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 0 12px;
+  width: 100%;
+  min-height: 39px;
+  border-radius: 10px;
+  background: transparent;
+  color: #19333b;
+  font-size: 14px;
+  font-weight: 500;
+}
+#composer .attach-menu svg { width: 19px; height: 19px; }
+#composer .compose-actions .attach-menu button:is(:hover, :focus-visible) {
+  background: #e4f3f0;
+  color: #006f70;
+  outline-offset: -2px;
+}
+#composer .compose-icon[aria-expanded="true"] { background: #e0f1ef; }
+@media (pointer: coarse) {
+  #composer .compose-actions .attach-menu button { min-height: 44px; }
+}
