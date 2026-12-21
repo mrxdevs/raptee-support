@@ -57,6 +57,8 @@ export async function readToken(name: string) {
   }
 }
 export function sessionName(surface: string | null) {
+  if (preview())
+    return "raptee-preview-" + (surface === "rider" ? "rider" : "agent");
   return enabled()
     ? "raptee-session-" + (surface === "rider" ? "rider" : "agent")
     : "raptee-session";
@@ -85,6 +87,8 @@ export async function actor(surface?: string): Promise<Actor> {
         : await readToken(legacy);
   const who = actorSchema.safeParse(payload);
   if (!who.success) throw new ApiError(401, "Sign in to continue");
+  if (preview() && selected && who.data.role !== selected)
+    throw new ApiError(401, "Sign in to continue");
   if (enabled()) {
     const a = who.data;
     const denied = new ApiError(401, "Sign in again");

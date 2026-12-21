@@ -112,11 +112,16 @@ export async function acknowledge(
   const q = await db();
   await ticket(q, a, id);
   await q.query(
-    `UPDATE messages SET delivered_at=coalesce(delivered_at,now()),read_at=CASE WHEN $4 THEN coalesce(read_at,now()) ELSE read_at END WHERE case_id IN (${scope}) AND kind=$3
+    `WITH changed AS (
+     UPDATE messages SET delivered_at=coalesce(delivered_at,now()),read_at=CASE WHEN $4 THEN coalesce(read_at,now()) ELSE read_at END WHERE case_id IN (${scope}) AND kind=$3
      AND (id=ANY($2::uuid[]) OR ($4 AND (created_at,seq,id) <= (
        SELECT created_at,seq,id FROM messages WHERE case_id IN (${scope}) AND kind=$3
        AND id=ANY($2::uuid[]) ORDER BY created_at DESC,seq DESC,id DESC LIMIT 1
-     ))) AND (delivered_at IS NULL OR ($4 AND read_at IS NULL))`,
+     ))) AND (delivered_at IS NULL OR ($4 AND read_at IS NULL))
+     RETURNING 1
+     )
+     SELECT pg_notify('raptee_cases', json_build_object('tenant',tenant,'rider',rider)::text)
+     FROM cases WHERE id=$1 AND EXISTS (SELECT 1 FROM changed)`,
     [id, ids, a.role === "agent" ? "rider" : "agent", read],
   );
 }

@@ -1,6 +1,43 @@
 import { useEffect, useState, useCallback } from "react";
 import { api } from "./api";
 import type { Ticket, Message, Device } from "../chat/types";
+
+// Keep the in-flight response and coalesce events received during it into
+// one immediate follow-up. A busy inbox must never starve a conversation.
+export function scheduleSync(
+  listeners: Set<() => void>,
+  poll: () => Promise<void>,
+  interval: number,
+) {
+  let running = false,
+    pending = false,
+    stopped = false;
+  let timer: ReturnType<typeof setTimeout>;
+  function sync() {
+    if (stopped) return;
+    if (running) {
+      pending = true;
+      return;
+    }
+    clearTimeout(timer);
+    running = true;
+    pending = false;
+    void poll().finally(() => {
+      running = false;
+      if (stopped) return;
+      if (pending) sync();
+      else timer = setTimeout(sync, interval);
+    });
+  }
+  listeners.add(sync);
+  sync();
+  return () => {
+    stopped = true;
+    listeners.delete(sync);
+    clearTimeout(timer);
+  };
+}
+
 export function useInbox(selected: string | null, role: "agent" | "rider") {
   const [items, setItems] = useState<Ticket[]>([]),
     [thread, setThread] = useState<{
@@ -11,28 +48,25 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
   // null awaits a choice, empty string selects general support.
   const [vin, setVin] = useState<string | null>(null);
   const [error, setError] = useState(""),
-    [revision, setRevision] = useState(0),
+    [listeners] = useState(() => new Set<() => void>()),
     [offset, setOffset] = useState(0),
     [ready, setReady] = useState(false);
-  const refresh = useCallback(() => setRevision((n) => n + 1), []);
+  const refresh = useCallback(
+    () => listeners.forEach((sync) => sync()),
+    [listeners],
+  );
   useEffect(() => {
     const feed = new EventSource("/api/events?surface=" + role);
-    let timer: ReturnType<typeof setTimeout>;
     feed.onopen = refresh;
     window.addEventListener("focus", refresh);
-    feed.onmessage = () => {
-      clearTimeout(timer);
-      timer = setTimeout(refresh, 100);
-    };
+    feed.onmessage = refresh;
     return () => {
       window.removeEventListener("focus", refresh);
       feed.close();
-      clearTimeout(timer);
     };
   }, [refresh, role]);
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
         const result = await api<
@@ -81,15 +115,13 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
           setError((e as Error).message);
         }
       }
-      if (!controller.signal.aborted)
-        timer = setTimeout(poll, role === "rider" ? 15000 : 3000);
     }
-    void poll();
+    const stop = scheduleSync(listeners, poll, role === "rider" ? 15000 : 3000);
     return () => {
+      stop();
       controller.abort();
-      clearTimeout(timer);
     };
-  }, [offset, revision, role]);
+  }, [offset, listeners, role]);
   const current =
     role === "rider"
       ? items.find((row) => (row.vin_no ?? "") === vin)
@@ -98,11 +130,17 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
   useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>,
-      cursor = 0;
+    let cursor = 0,
+      lastSync = 0;
     let messages: Message[] = [];
     async function poll() {
       try {
+        // Recover receipts outside the server's 30-second delta window.
+        const started = Date.now();
+        if (started - lastSync > 25000) {
+          cursor = 0;
+          messages = [];
+        }
         let page;
         do {
           page = await api<{
@@ -124,6 +162,7 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
           messages = messages.concat(page.messages);
           cursor = messages.at(-1)?.seq || 0;
         } while (page.messages.length === 100 && !controller.signal.aborted);
+        lastSync = started;
         if (!controller.signal.aborted)
           setThread({ item: page.item, messages });
       } catch (e) {
@@ -132,15 +171,13 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
           setError((e as Error).message);
         }
       }
-      if (!controller.signal.aborted)
-        timer = setTimeout(poll, role === "rider" ? 10000 : 2000);
     }
-    void poll();
+    const stop = scheduleSync(listeners, poll, role === "rider" ? 10000 : 2000);
     return () => {
+      stop();
       controller.abort();
-      clearTimeout(timer);
     };
-  }, [id, revision, role]);
+  }, [id, listeners, role]);
   return {
     items,
     devices,

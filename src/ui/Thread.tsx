@@ -105,16 +105,15 @@ export function Thread({
       for (const m of incoming) if (m.seq <= last.seq) pending.delete(m.id);
       ack([last.id], true);
     }
-    function focused() {
+    function visible() {
       return (
         document.visibilityState === "visible" &&
-        document.hasFocus() &&
         root.getClientRects().length > 0
       );
     }
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!focused()) return;
+        if (!visible()) return;
         let last = 0;
         for (const entry of entries)
           if (entry.isIntersecting && entry.intersectionRatio > 0)

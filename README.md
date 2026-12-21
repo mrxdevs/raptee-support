@@ -8,7 +8,7 @@ A Next.js 16 App Router application for two people working on the same case: a s
 2. Follow **Rider view** and choose **Sign in as test rider** in the same browser. Open Arjun’s case. The public reply appears in history. The internal note is staff-only. Choose **Yes, close my ticket** or **I still need help** under Case details. On a phone, open **Details** from the conversation.
 3. Start a new case on the rider page, switch to the agent view, and claim it from Unassigned. Refresh to verify persistence.
 
-Each preview browser receives an isolated sample workspace and may switch personas. Use one persona at a time per browser cookie jar. Preview mode is for synthetic data. OIDC mode uses real identity claims, requires PostgreSQL and disables persona switching and sample seeding.
+Each preview browser receives an isolated sample workspace. Sign in at `/` first, then open `/rider` in a second tab of the same browser profile. Both roles stay signed in independently. Preview mode is for synthetic data. OIDC mode uses real identity claims, requires PostgreSQL and disables persona switching and sample seeding.
 
 ## Run locally
 

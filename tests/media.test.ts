@@ -137,13 +137,13 @@ test("photo, thumbnail and range access require the authorized conversation", as
   const { GET } = await import("../app/api/uploads/[id]/route");
   const get = (query = "", headers = {}) =>
     GET(
-      new Request("http://localhost/api/uploads/" + id + query, { headers }),
+      new Request("http://localhost/api/uploads/" + id + "?surface=rider" + query, { headers }),
       { params: Promise.resolve({ id }) },
     );
   await signIn(b);
   assert.equal((await get()).status, 404);
   await signIn(a);
-  const image = await get("?preview=1");
+  const image = await get("&preview=1");
   assert.equal(image.status, 200);
   assert.equal(
     (await sharp(Buffer.from(await image.arrayBuffer())).metadata()).format,

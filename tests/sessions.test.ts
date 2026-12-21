@@ -92,3 +92,26 @@ test("shared browser preserves admin and rider access independently", async (t) 
   await assert.rejects(actor("rider"));
   assert.equal((await actor("agent")).admin, true);
 });
+
+test("preview tabs keep separate roles in the same workspace", async (t) => {
+  const next = createRequire(import.meta.url)("next/headers");
+  const jar = new Map<string, string>();
+  const saved = process.env;
+  t.after(() => { process.env = saved; });
+  process.env = { ...saved, AUTH_MODE: "preview", SESSION_SECRET: "x".repeat(64) };
+  t.mock.method(next, "headers", async () => new Headers());
+  t.mock.method(next, "cookies", async () => ({
+    has: (k: string) => jar.has(k),
+    get: (k: string) => ({ value: jar.get(k) }),
+    set: (k: string, v: string) => jar.set(k, v),
+  }));
+  const { actor, signIn, writeToken } = await import("../src/auth/session");
+  const agent = { tenant: "demo", name: "Meera", sub: "a", role: "agent" as const };
+  await writeToken("raptee-session", agent, 300);
+  await assert.rejects(actor("rider"));
+  await signIn(agent);
+  await signIn({ tenant: "demo", name: "Arjun", sub: "r", role: "rider" });
+  assert.equal((await actor("agent")).sub, "a");
+  assert.equal((await actor("rider")).sub, "r");
+  assert.equal((await actor("agent")).tenant, (await actor("rider")).tenant);
+});
