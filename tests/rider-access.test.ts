@@ -50,11 +50,6 @@ test("OTP to general chat, then add a VIN without losing the general chat", asyn
       code = JSON.parse(String(init.body)).message.match(/\d{4}/)[0];
       return Response.json({ status: "success" });
     }
-    if (String(url).endsWith("/v2/loginUser"))
-      return Response.json({
-        status: true,
-        data: { user: { mobile_number: phone, name: "Test Rider" } },
-      });
     assert.ok(String(url).endsWith("/app/checkDeviceAccess"));
     return Response.json({ status: "success", devices });
   });
@@ -78,7 +73,9 @@ test("OTP to general chat, then add a VIN without losing the general chat", asyn
   const { id } = await (await message()).json();
   assert.ok(id);
   assert.equal((await message("VIN7")).status, 403);
-  devices = [{ phone, vin_no: "VIN7", user_type: "primary" }];
+  devices = [
+    { phone, vin_no: "VIN7", user_type: "primary", cust_name: " Test Rider " },
+  ];
   assert.equal((await message("VIN7")).status, 200);
   const result = await conversations.GET(
     new Request(origin + "/api/conversations?include=devices", { headers }),
@@ -151,16 +148,12 @@ test("verified riders use phone-scoped device access even without a DMS lead", a
   assert.deepEqual(app.devices, [device]);
   const endpoint =
     "https://dinobackend.catalystappsail.in/api/v1/app/checkDeviceAccess";
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 2);
   assert.equal(requests[0][0], endpoint);
   const { payload } = await jwtVerify(requests[0][1].slice(7), key);
   assert.equal(payload.phoneNumber, phone);
   assert.equal(payload.source, "web");
-  assert.deepEqual(requests[1], [
-    "https://cx.rapteelabs.com/v2/loginUser",
-    requests[0][1],
-  ]);
-  assert.deepEqual(requests[2], [endpoint, "Bearer " + token]);
+  assert.deepEqual(requests[1], [endpoint, "Bearer " + token]);
   assert.equal(web.name, "Rider · 0001");
 
   devices = [{ ...device, phone: "+910000000002", user_id: null }];
@@ -307,24 +300,14 @@ test("profile refresh names prior messages and quotes without changing another r
       token,
       new TextEncoder().encode(process.env.JWT_SECRET),
     );
-    if (url.endsWith("/v2/loginUser")) {
-      if (!name) return new Response(null, { status: 503 });
-      return Response.json({
-        status: true,
-        data: {
-          user: {
-            mobile_number: payload.phoneNumber,
-            name: payload.phoneNumber === phone ? name : "Other Rider",
-          },
-        },
-      });
-    }
+    assert.ok(url.endsWith("/app/checkDeviceAccess"));
     return Response.json({
       status: "success",
       devices: [
         {
           vin_no: "SHARED",
           phone: payload.phoneNumber,
+          cust_name: payload.phoneNumber === phone ? name : "Other Rider",
           user_type: "secondary",
         },
       ],
@@ -346,7 +329,7 @@ test("profile refresh names prior messages and quotes without changing another r
   assert.equal(b.name, "Other Rider");
   const store = await db();
   await store.query(
-    "UPDATE customers SET name_refresh_at=NULL WHERE cs_id=$1",
+    "UPDATE customers SET device_refresh_at=NULL WHERE cs_id=$1",
     [r.cs_id],
   );
   assert.equal((await webRiderAfterOtp(phone)).name, "Asha Rao");
@@ -381,36 +364,37 @@ test("background sync updates historical riders once without another login and p
   let called = 0,
     available = true;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    if (url.endsWith("/app/checkDeviceAccess"))
-      return Response.json({ status: "success", devices: [] });
     const { payload } = await jwtVerify(
       new Headers(init.headers).get("Authorization")!.slice(7),
       new TextEncoder().encode(process.env.JWT_SECRET),
     );
-    if (payload.source === "web") return new Response(null, { status: 503 });
+    if (payload.source === "web")
+      return Response.json({ status: "success", devices: [] });
     if (
       payload.phoneNumber !== phone ||
       payload.source !== "support" ||
       payload.purpose !== "rider-name" ||
-      !url.endsWith("/v2/loginUser")
+      !url.endsWith("/app/checkDeviceAccess")
     )
       return new Response(null, { status: 403 });
     called++;
     if (!available) return new Response(null, { status: 503 });
     return Response.json({
-      status: true,
-      data: {
-        user: {
-          mobile_number: called === 1 ? phone.slice(-10) : "+910000000099",
-          name: called === 1 ? "Ravi K" : "Wrong Rider",
+      status: "success",
+      devices: [
+        {
+          phone: called === 1 ? phone : "+910000000099",
+          vin_no: "SHARED",
+          user_type: "secondary",
+          cust_name: called === 1 ? " Ravi K " : "Wrong Rider",
         },
-      },
+      ],
     });
   });
   const rider = await webRiderAfterOtp(phone);
   const id = await createCase(rider, "Support", "Hi", randomUUID());
   const due = () =>
-    store.query("UPDATE customers SET name_refresh_at=NULL WHERE cs_id=$1", [
+    store.query("UPDATE customers SET device_refresh_at=NULL WHERE cs_id=$1", [
       rider.cs_id,
     ]);
   await due();
@@ -426,4 +410,62 @@ test("background sync updates historical riders once without another login and p
   await syncRiderNames();
   assert.equal(called, 3);
   assert.equal((await list(rider))[0].customer, "Ravi K");
+});
+
+test("legacy labels require an exact DMS row ID and verified phone and never grant history access", async (t) => {
+  const saved = process.env;
+  process.env = {
+    ...saved,
+    AUTH_MODE: "preview",
+    PREVIEW_DATA_DIR: "memory://",
+    DATABASE_URL: "",
+    JWT_SECRET: "j".repeat(40),
+    SESSION_SECRET: "s".repeat(40),
+  };
+  t.after(() => {
+    process.env = saved;
+  });
+  const phone = "+910000000098";
+  t.mock.method(globalThis, "fetch", async (url: string) =>
+    url.endsWith("/user/profile")
+      ? Response.json({
+          status: "success",
+          data: { phone, rowid: "98765", name: "Ignored" },
+        })
+      : Response.json({
+          status: "success",
+          devices: [
+            {
+              phone,
+              vin_no: "SHARED",
+              user_type: "secondary",
+              cust_name: "Verified Name",
+            },
+          ],
+        }),
+  );
+  const rider = await webRiderAfterOtp(phone);
+  const agent = {
+    role: "agent" as const,
+    tenant: "raptee",
+    sub: "agent:test",
+    name: "Agent",
+  };
+  const old = (sub: string) =>
+    createCase(
+      { role: "rider", tenant: "raptee", sub, name: "Rider · 0098" },
+      "Support",
+      "Hi",
+      randomUUID(),
+    );
+  const id = await old("dms:98765"),
+    other = await old("dms:98766");
+  const { syncRiderNames } = await import("../src/auth/customers");
+  await syncRiderNames();
+  assert.equal(
+    (await history(agent, id, 0)).messages[0].author,
+    "Verified Name",
+  );
+  assert.equal((await history(agent, other, 0)).item.customer, "Rider · 0098");
+  await assert.rejects(history(rider, id, 0), { status: 404 });
 });

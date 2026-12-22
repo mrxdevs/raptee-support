@@ -18,7 +18,7 @@ export class ApiError extends Error {
   }
 }
 const fields =
-  "id, cs_id, vin_no, (SELECT ca.user_type FROM customer_assets ca WHERE ca.cs_id=t.cs_id AND ca.vin_no=t.vin_no) AS user_type, 'RAP-SUP-'||lpad(ref::text,greatest(4,length(ref::text)), '0') AS ref, subject, coalesce((SELECT display_name FROM customers WHERE cs_id=t.cs_id), t.customer) AS customer, category, channel, status, owner, version, updated_at";
+  "id, cs_id, vin_no, (SELECT ca.user_type FROM customer_assets ca WHERE ca.cs_id=t.cs_id AND ca.vin_no=t.vin_no) AS user_type, 'RAP-SUP-'||lpad(ref::text,greatest(4,length(ref::text)), '0') AS ref, subject, coalesce((SELECT device_name FROM customers WHERE cs_id=coalesce(t.cs_id,t.name_customer_id)), t.customer) AS customer, category, channel, status, owner, version, updated_at";
 export async function ticket(q: Query, a: Actor, id: string, lock = false) {
   const r = await q.query<Ticket>(
     "SELECT " +

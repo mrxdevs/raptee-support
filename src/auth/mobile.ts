@@ -1,6 +1,12 @@
-import { resolveCustomer, registeredPhone, riderName } from "./customers";
+import {
+  checkDeviceAccess,
+  customerName,
+  resolveCustomer,
+  registeredPhone,
+  riderName,
+} from "./customers";
 import { SignJWT, jwtVerify } from "jose";
-import { z } from "zod";
+
 import { ApiError } from "../chat/service";
 
 export async function mobile(header: string, includeDevices = false) {
@@ -49,39 +55,7 @@ async function resolveRider(
   includeDevices: boolean,
   expectedId?: string,
 ) {
-  const unauthorized = new ApiError(401, "DMS could not verify the rider");
-  const unavailable = new ApiError(503, "Vehicle access unavailable");
-  const response = await fetch(
-    "https://dinobackend.catalystappsail.in/api/v1/app/checkDeviceAccess",
-    {
-      headers: { Authorization: "Bearer " + token },
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(7000),
-    },
-  ).catch(() => {
-    throw unavailable;
-  });
-  if (response.status === 401 || response.status === 403) throw unauthorized;
-  if (!response.ok) throw unavailable;
-  const access = z
-    .object({
-      status: z.literal("success"),
-      devices: z.array(
-        z.object({
-          phone: z.string(),
-          vin_no: z.string().trim().min(1),
-          user_type: z.string().trim().min(1),
-          model: z.string().nullish(),
-          reg_no: z.string().nullish(),
-        }),
-      ),
-    })
-    .safeParse(await response.json().catch(() => null));
-  if (!access.success) throw unavailable;
-  const devices = access.data.devices.filter((d) => d.phone === phone);
-  if (access.data.devices.length && !devices.length) throw unauthorized;
-
+  const devices = await checkDeviceAccess(token, phone);
   const unique = new Map(devices.map((d) => [d.vin_no, d]));
   const grants = [...unique.values()].map(
     ({ vin_no, user_type, model, reg_no }) => ({
@@ -97,7 +71,7 @@ async function resolveRider(
     tenant: "raptee",
     sub: cs_id,
     cs_id,
-    name: await riderName(cs_id, token, phone),
+    name: await riderName(cs_id, phone, customerName(devices)),
     channel,
     devices: grants,
   };

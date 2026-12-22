@@ -74,6 +74,19 @@ export default function Workspace({
           )}
           {active && (
             <>
+              {active.role === "rider" && (
+                <span
+                  style={{
+                    maxWidth: "30vw",
+                    overflow: "hidden",
+                    whiteSpace: "nowrap",
+                    textOverflow: "ellipsis",
+                  }}
+                  title={active.name}
+                >
+                  {active.name}
+                </span>
+              )}
               <span className="avatar staff">{active.name.slice(0, 1)}</span>
               <button onClick={logout}>Sign out</button>
             </>
