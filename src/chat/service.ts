@@ -19,10 +19,23 @@ export class ApiError extends Error {
 }
 const fields =
   "id, cs_id, vin_no, (SELECT ca.user_type FROM customer_assets ca WHERE ca.cs_id=t.cs_id AND ca.vin_no=t.vin_no) AS user_type, 'RAP-SUP-'||lpad(ref::text,greatest(4,length(ref::text)), '0') AS ref, subject, coalesce((SELECT device_name FROM customers WHERE cs_id=coalesce(t.cs_id,t.name_customer_id)), t.customer) AS customer, category, channel, status, owner, version, updated_at";
-export async function ticket(q: Query, a: Actor, id: string, lock = false) {
+export async function ticket(
+  q: Query,
+  a: Actor,
+  id: string,
+  lock = false,
+  staffView = false,
+) {
+  // A shared VIN or legacy display label does not establish phone ownership.
+  const contact = staffView && a.role === "agent"
+    ? `, (SELECT identifier FROM customer_identities
+          WHERE cs_id=t.cs_id AND provider='phone' AND verified_at IS NOT NULL
+            AND identifier ~ '^[+][1-9][0-9]{7,14}$') AS customer_phone`
+    : "";
   const r = await q.query<Ticket>(
     "SELECT " +
       fields +
+      contact +
       " FROM cases t WHERE tenant=$1 AND id=$2 AND ($3 OR (rider=$4 AND (vin_no IS NULL OR vin_no=ANY($5::text[]))))" +
       (lock ? " FOR UPDATE" : ""),
     [
@@ -71,7 +84,7 @@ export async function history(
   staffView = false,
 ) {
   const q = await db(),
-    item = await ticket(q, a, id);
+    item = await ticket(q, a, id, false, staffView);
   const rows = await q.query<Message>(
     `WITH timeline AS (
        SELECT id,row_number() OVER(ORDER BY created_at,seq,id)::int AS seq,
@@ -123,6 +136,31 @@ export async function acknowledge(
      SELECT pg_notify('raptee_cases', json_build_object('tenant',tenant,'rider',rider)::text)
      FROM cases WHERE id=$1 AND EXISTS (SELECT 1 FROM changed)`,
     [id, ids, a.role === "agent" ? "rider" : "agent", read],
+  );
+}
+export async function typing(a: Actor, id: string, isTyping: boolean) {
+  const q = await db();
+  await ticket(q, a, id);
+  const result = await q.query<{ rider: string }>(
+    "SELECT rider FROM cases WHERE tenant=$1 AND id=$2",
+    [a.tenant, id],
+  );
+  const rider = result.rows[0]?.rider;
+  if (!rider) throw new ApiError(404, "Case unavailable");
+  await q.query(
+    "SELECT pg_notify('raptee_cases',$1)",
+    [
+      JSON.stringify({
+        type: "typing",
+        tenant: a.tenant,
+        rider,
+        case_id: id,
+        sub: a.sub,
+        role: a.role,
+        name: a.name,
+        typing: isTyping,
+      }),
+    ],
   );
 }
 async function insert(

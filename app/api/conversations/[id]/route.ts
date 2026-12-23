@@ -2,7 +2,13 @@ import { messageFields, validMessage } from "@/src/chat/content";
 import { z } from "zod";
 import { actor } from "@/src/auth/session";
 import { handle, sameOrigin } from "@/src/auth/http";
-import { acknowledge, history, send, transition } from "@/src/chat/service";
+import {
+  acknowledge,
+  history,
+  send,
+  transition,
+  typing,
+} from "@/src/chat/service";
 type Ctx = { params: Promise<{ id: string }> };
 export const GET = (req: Request, ctx: Ctx) =>
   handle(async () =>
@@ -41,6 +47,7 @@ export const POST = (req: Request, ctx: Ctx) =>
           ids: z.array(z.uuid()).min(1).max(100),
           read: z.boolean(),
         }),
+        z.object({ type: z.literal("typing"), typing: z.boolean() }),
         z.object({
           type: z.literal("transition"),
           action: z.enum(["claim", "resolve", "close", "reopen"]),
@@ -60,6 +67,7 @@ export const POST = (req: Request, ctx: Ctx) =>
       );
     else if (cmd.type === "receipt")
       await acknowledge(a, id, cmd.ids, cmd.read);
+    else if (cmd.type === "typing") await typing(a, id, cmd.typing);
     else await transition(a, id, cmd.action, cmd.version);
     return { ok: true };
   });

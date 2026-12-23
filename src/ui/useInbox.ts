@@ -1,6 +1,6 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { api } from "./api";
-import type { Ticket, Message, Device } from "../chat/types";
+import type { Ticket, Message, Device, TypingNotice } from "../chat/types";
 
 // Keep the in-flight response and coalesce events received during it into
 // one immediate follow-up. A busy inbox must never starve a conversation.
@@ -45,6 +45,8 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
       messages: Message[];
     } | null>(null);
   const [devices, setDevices] = useState<Device[]>([]);
+  const [typing, setTyping] = useState<TypingNotice[]>([]);
+  const typingTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // null awaits a choice, empty string selects general support.
   const [vin, setVin] = useState<string | null>(null);
   const [error, setError] = useState(""),
@@ -59,10 +61,52 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
     const feed = new EventSource("/api/events?surface=" + role);
     feed.onopen = refresh;
     window.addEventListener("focus", refresh);
-    feed.onmessage = refresh;
+    feed.onmessage = (event) => {
+      let notice: TypingNotice;
+      try {
+        notice = JSON.parse(event.data) as TypingNotice;
+      } catch {
+        refresh();
+        return;
+      }
+      if (
+        notice?.type !== "typing" ||
+        typeof notice.case_id !== "string" ||
+        typeof notice.sub !== "string" ||
+        typeof notice.typing !== "boolean"
+      ) {
+        refresh();
+        return;
+      }
+      const key = `${notice.case_id}:${notice.sub}`;
+      const previous = typingTimers.current.get(key);
+      if (previous) clearTimeout(previous);
+      typingTimers.current.delete(key);
+      if (notice.typing) {
+        setTyping((current) => [
+          ...current.filter((item) => `${item.case_id}:${item.sub}` !== key),
+          notice,
+        ]);
+        typingTimers.current.set(
+          key,
+          setTimeout(() => {
+            typingTimers.current.delete(key);
+            setTyping((current) =>
+              current.filter((item) => `${item.case_id}:${item.sub}` !== key),
+            );
+          }, 4500),
+        );
+      } else {
+        setTyping((current) =>
+          current.filter((item) => `${item.case_id}:${item.sub}` !== key),
+        );
+      }
+    };
     return () => {
       window.removeEventListener("focus", refresh);
       feed.close();
+      for (const timer of typingTimers.current.values()) clearTimeout(timer);
+      typingTimers.current.clear();
     };
   }, [refresh, role]);
   useEffect(() => {
@@ -202,6 +246,7 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
     setVin,
     current,
     thread: thread?.item.id === id ? thread : null,
+    typing,
     error,
     refresh,
     offset,

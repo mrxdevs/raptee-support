@@ -18,7 +18,9 @@ export async function GET(req: Request) {
     async start(controller) {
       const encoder = new TextEncoder();
       const emit = (s: string) => controller.enqueue(encoder.encode(s));
-      const off = await subscribe(a, () => emit("data: refresh\n\n"));
+      const off = await subscribe(a, (notice) =>
+        emit(`data: ${notice ? JSON.stringify(notice) : "refresh"}\n\n`),
+      );
       const heartbeat = setInterval(() => emit(": keepalive\n\n"), 20000);
       const timeout = setTimeout(() => {
         cleanup();

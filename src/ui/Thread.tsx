@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Message, Ticket, Role } from "../chat/types";
+import type { Message, Ticket, Role, TypingNotice } from "../chat/types";
 import { ChatMedia, useMediaDraft } from "./ChatMedia";
 import { api } from "./api";
 import {
@@ -23,6 +23,7 @@ export function Thread({
   busyAction,
   activity,
   role,
+  typing,
   refresh,
   back,
   details,
@@ -34,6 +35,7 @@ export function Thread({
   busyAction: boolean;
   activity: () => void;
   role: Role;
+  typing: TypingNotice[];
   refresh: () => void;
   back: () => void;
   details: () => void;
@@ -48,6 +50,55 @@ export function Thread({
     [quick, setQuick] = useState(false);
   const [quote, setQuote] = useState<Message | null>(null);
   const swipe = useRef<{ x: number; y: number; pointer: number } | null>(null);
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingActive = useRef(false);
+  const typingLastSent = useRef(0);
+  function stopTyping() {
+    if (typingTimer.current) clearTimeout(typingTimer.current);
+    typingTimer.current = null;
+    if (!typingActive.current || !item.id) return;
+    typingActive.current = false;
+    typingLastSent.current = 0;
+    void api("conversations/" + item.id, "POST", {
+      type: "typing",
+      typing: false,
+    }).catch(() => {});
+  }
+  function updateTyping(value: string) {
+    if (note || !item.id) return;
+    if (!value.trim()) {
+      stopTyping();
+      return;
+    }
+    const now = Date.now();
+    if (!typingActive.current || now - typingLastSent.current >= 2500) {
+      typingActive.current = true;
+      typingLastSent.current = now;
+      void api("conversations/" + item.id, "POST", {
+        type: "typing",
+        typing: true,
+      }).catch(() => {
+        typingActive.current = false;
+        typingLastSent.current = 0;
+      });
+    }
+    if (typingTimer.current) clearTimeout(typingTimer.current);
+    typingTimer.current = setTimeout(stopTyping, 1600);
+  }
+  useEffect(
+    () => () => {
+      if (typingTimer.current) clearTimeout(typingTimer.current);
+      typingTimer.current = null;
+      if (typingActive.current && item.id)
+        void api("conversations/" + item.id, "POST", {
+          type: "typing",
+          typing: false,
+        }).catch(() => {});
+      typingActive.current = false;
+      typingLastSent.current = 0;
+    },
+    [item.id, note, role],
+  );
   function resetSwipe(e: React.PointerEvent<HTMLDivElement>) {
     const start = swipe.current;
     if (start?.pointer !== e.pointerId) return;
@@ -91,7 +142,10 @@ export function Thread({
     });
   const mode = note ? "note" : "reply",
     body = drafts[mode],
-    staff = role === "agent";
+    staff = role === "agent",
+    typers = typing.filter(
+      (entry) => entry.case_id === item.id && entry.role !== role,
+    );
   // Older browsers need explicit sizing on draft edits and width changes.
   useLayoutEffect(() => {
     const el = input.current;
@@ -187,6 +241,7 @@ export function Thread({
       setError("Captions can contain up to 500 characters.");
       return;
     }
+    if (!note) stopTyping();
     setBusy(true);
     setError("");
     try {
@@ -268,6 +323,21 @@ export function Thread({
             </div>
             {staff && (
               <div className="thread-tools">
+                {item.customer_phone ? (
+                  <a
+                    className="call-rider"
+                    href={`tel:${item.customer_phone}`}
+                    aria-label={`Call ${item.customer} at ${item.customer_phone}`}
+                    title={item.customer_phone}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 3h4l2 5-3 2a16 16 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2C10 21 3 14 3 5a2 2 0 0 1 2-2Z" />
+                    </svg>
+                    Call
+                  </a>
+                ) : (
+                  <button disabled title="No verified phone number">Call</button>
+                )}
                 <button onClick={activity}>
                   {item.owner || "Unassigned"} ↗
                 </button>
@@ -431,6 +501,16 @@ export function Thread({
         <div ref={end} />
       </div>
       <form id="composer" onSubmit={submit}>
+        <div className="typing-status" role="status">
+          {typers.length > 0 && (
+            <>
+              <span className="typing-dots" aria-hidden="true"><i /><i /><i /></span>
+              <span>{typers.map((entry) => entry.name).join(", ")}{" "}
+                {typers.length > 1 ? "are typing…" : "is typing…"}
+              </span>
+            </>
+          )}
+        </div>
         {staff && (
           <div className="compose-tabs">
             {(staff ? [false, true] : [false]).map((n) => (
@@ -552,7 +632,10 @@ export function Thread({
               e.preventDefault();
               if (!e.repeat) e.currentTarget.form?.requestSubmit();
             }}
-            onChange={(e) => setDrafts({ ...drafts, [mode]: e.target.value })}
+            onChange={(e) => {
+              setDrafts({ ...drafts, [mode]: e.target.value });
+              updateTyping(e.target.value);
+            }}
           />
           {!note && !media.mode && !body.trim() ? (
             <button

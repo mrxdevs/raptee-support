@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import pg from "pg";
-import type { Actor } from "../chat/types";
+import type { Actor, TypingNotice } from "../chat/types";
 const g = globalThis as typeof globalThis & {
   rapteeEvents?: EventEmitter;
   rapteeListener?: Promise<void>;
@@ -13,15 +13,24 @@ function topic(tenant: string, rider?: string) {
 }
 export function deliver(payload: string) {
   try {
-    const n: Notice = JSON.parse(payload);
+    const n: Notice | TypingNotice = JSON.parse(payload);
     if (typeof n.tenant !== "string" || typeof n.rider !== "string") return;
-    bus.emit(topic(n.tenant));
-    bus.emit(topic(n.tenant, n.rider));
+    const event = "type" in n && n.type === "typing" ? n : undefined;
+    if (
+      event &&
+      (typeof event.case_id !== "string" || typeof event.sub !== "string")
+    )
+      return;
+    bus.emit(topic(n.tenant), event);
+    bus.emit(topic(n.tenant, n.rider), event);
   } catch {
     /* A malformed notification cannot invalidate a conversation. */
   }
 }
-export async function subscribe(a: Actor, refresh: () => void) {
+export async function subscribe(
+  a: Actor,
+  refresh: (notice?: TypingNotice) => void,
+) {
   if (process.env.DATABASE_URL && !g.rapteeListener) {
     const client = new pg.Client({
       connectionString: process.env.DATABASE_URL,

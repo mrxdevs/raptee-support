@@ -172,6 +172,7 @@ function Inbox({
       setVin,
       current,
       thread,
+      typing,
       error: networkError,
       ready,
       refresh,
@@ -236,6 +237,7 @@ function Inbox({
               }
               messages={thread?.messages ?? []}
               role="rider"
+              typing={typing}
               refresh={refresh}
               composerRef={composerRef}
               action={() => {}}
@@ -559,6 +561,7 @@ function Inbox({
               item={thread.item}
               messages={thread.messages}
               role={actor.role}
+              typing={typing}
               refresh={refresh}
               back={() => setMobile(false)}
               details={() => setModal("details")}

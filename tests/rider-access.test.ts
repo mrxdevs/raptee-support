@@ -222,6 +222,11 @@ test("general, shared and multiple VIN histories stay private across login and r
   assert.equal((await list(a)).length, 3);
   assert.equal((await list(b))[0].user_type, "secondary");
   assert.equal((await history(agent, v1, 0)).item.cs_id, a.cs_id);
+  assert.equal((await history(agent, v1, 0, true)).item.customer_phone, phone);
+  assert.equal((await history(agent, shared, 0, true)).item.customer_phone, other);
+  assert.equal((await history(a, v1, 0, true)).item.customer_phone, undefined);
+  assert.equal((await history(agent, v1, 0)).item.customer_phone, undefined);
+  assert.ok((await list(agent)).every((row) => !("customer_phone" in row)));
   assert.deepEqual(
     (await history(a, v2, 0)).messages.map((m) => m.body),
     ["Two"],
@@ -467,5 +472,6 @@ test("legacy labels require an exact DMS row ID and verified phone and never gra
     "Verified Name",
   );
   assert.equal((await history(agent, other, 0)).item.customer, "Rider · 0098");
+  assert.equal((await history(agent, id, 0, true)).item.customer_phone, null);
   await assert.rejects(history(rider, id, 0), { status: 404 });
 });

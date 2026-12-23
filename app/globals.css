@@ -367,6 +367,51 @@ i {
   margin-top: 4px;
   font-size: 10px;
 }
+.typing-status {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 3px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 6px);
+  padding: 6px 12px;
+  border: 1px solid #cee5e1;
+  border-radius: 20px;
+  background: #f2fbf9;
+  color: #006960;
+  box-shadow: 0 2px 8px #123b3814;
+  font-size: 12px;
+  pointer-events: none;
+}
+.typing-status:empty {
+  display: none;
+}
+.typing-status span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.typing-dots {
+  display: flex;
+  gap: 3px;
+}
+.typing-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .typing-dots i { animation: typing-pulse 1.2s ease-in-out infinite; }
+  .typing-dots i:nth-child(2) { animation-delay: .15s; }
+  .typing-dots i:nth-child(3) { animation-delay: .3s; }
+}
+@keyframes typing-pulse {
+  0%, 60%, 100% { opacity: .45; }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
 .agent .time {
   text-align: right;
 }
@@ -1021,6 +1066,31 @@ main.agent-layout {
   color: #00777d;
   margin: 6px 0 4px;
 }
+.customer-phone {
+  display: block;
+  margin-top: 5px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+a.customer-phone {
+  width: fit-content;
+  color: #006c68;
+  text-underline-offset: 3px;
+}
+.call-rider {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 22px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  color: #006960;
+  border: 1px solid #b7dad4;
+  background: #edf9f6;
+}
+.call-rider:hover { background: #d8f2ec; }
 .context-frame .context-tabs {
   display: flex;
   justify-content: space-between;

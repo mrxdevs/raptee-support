@@ -17,7 +17,18 @@ export type Actor = {
   admin?: boolean;
   revision?: number;
 };
+export type TypingNotice = {
+  type: "typing";
+  tenant: string;
+  rider: string;
+  case_id: string;
+  sub: string;
+  role: Role;
+  name: string;
+  typing: boolean;
+};
 export type Ticket = {
+  customer_phone?: string | null;
   id: string;
   cs_id?: string | null;
   vin_no?: string | null;

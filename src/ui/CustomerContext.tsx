@@ -63,6 +63,13 @@ export default function CustomerContext({
       </div>
       <div className="context-identity">
         <strong>{ticket.customer}</strong>
+        {ticket.customer_phone ? (
+          <a className="customer-phone" href={`tel:${ticket.customer_phone}`}>
+            {ticket.customer_phone}
+          </a>
+        ) : (
+          <small className="customer-phone">Phone unavailable</small>
+        )}
         <span>
           ✓{" "}
           {preview
