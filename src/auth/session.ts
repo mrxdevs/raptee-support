@@ -102,7 +102,13 @@ export async function actor(surface?: string): Promise<Actor> {
         a.revision !== current.revision
       )
         throw denied;
-      return { ...a, admin: current.admin, name: current.name };
+      return {
+        ...a,
+        admin: current.admin,
+        name: current.name,
+        staffRole: current.staff_role,
+        permissions: current.permissions,
+      };
     }
     if (a.cs_id && a.sub === a.cs_id) return webRiderSession(a.cs_id);
     if (!/^dms:\d+$/.test(a.sub)) throw denied;

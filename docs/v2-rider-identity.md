@@ -102,15 +102,15 @@ Start with these Dino-App files under `lib/`
 
 Raptee Support generates a permanent UUID called `cs_id` when it creates a customer. Reuse that `cs_id` for verified identities, asset access and conversations. When Dino V2 is ready, replace local rider OTP issuance and temporary web JWT signing with Dino V2 authentication. Link the verified Dino `user_id` to the existing `cs_id` using the verified issuer and subject. Keep agent authentication separate. Link email or other channels only after verified account linking.
 
-Use one chat timeline per **`cs_id` + optional `vin_no`**. Enforce one general timeline per customer when VIN is null. Individual cases and messages keep their own IDs. Update list, history, writes, receipts, unread counts and live events to respect the same scope.
+Use one shared chat timeline per **tenant + VIN**. Enforce one general timeline per customer when VIN is null. Individual cases and messages keep their own IDs. Update list, history, writes, receipts, unread counts and live events to respect the same scope.
 
 | Rider | Current access | Visible timelines |
 | --- | --- | --- |
 | Arun | Primary on VIN001 and VIN002 | Arun's general chat and two separate bike chats |
-| Priya | Secondary on VIN001 | Priya's general chat and her own VIN001 chat. Arun's chat stays private. |
+| Priya | Secondary on VIN001 | Priya's private general chat and the shared VIN001 chat with Arun. |
 | Rahul | No bike or lead | General chat only. Adding a bike later leaves this chat intact. |
 
-Authorize vehicle history and messages server-side using current access. On revocation, stop vehicle access and live delivery. A new owner cannot inherit the previous owner's chats. An access service outage must never grant vehicle access. Decide separately whether an already authenticated rider can continue general chat during an outage. Authorized agents may search by VIN.
+Authorize vehicle history and messages server-side using current access. On revocation, stop vehicle access and live delivery. Current primary and secondary riders can read the entire VIN transcript and attachments, including earlier access periods. An access service outage must never grant vehicle access. Decide separately whether an already authenticated rider can continue general chat during an outage. Authorized agents may search by VIN.
 
 ## Migration and rollout
 

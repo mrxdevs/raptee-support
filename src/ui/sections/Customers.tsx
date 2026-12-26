@@ -1,20 +1,25 @@
+import { contextAllowed, type Permission } from "../../chat/roles";
 import { useState } from "react";
 import { Heading, Card, Pill, Tabs } from "./Layout";
 import type { Ticket } from "../../chat/types";
 export function Customers({
   items,
   open,
+  access,
   preview,
 }: {
   items: Ticket[];
   open: (id: string) => void;
+  access: readonly Permission[];
   preview: boolean;
 }) {
   const [selected, setSelected] = useState(""),
     [query, setQuery] = useState(""),
-    [tab, setTab] = useState("Service history");
+    [tab, setTab] = useState(
+      access.includes("Service") ? "Service history" : "Previous issues",
+    );
   const keyFor = (ticket: Ticket) =>
-    ticket.cs_id ?? (preview ? ticket.customer : ticket.id);
+    ticket.vin_no ?? ticket.cs_id ?? (preview ? ticket.customer : ticket.id);
   const groups = new Map<string, Ticket[]>();
   for (const ticket of items) {
     const key = keyFor(ticket);
@@ -34,7 +39,7 @@ export function Customers({
     "Service history",
     "Previous issues",
     "Profile",
-  ];
+  ].filter((t) => contextAllowed(t, access));
   return (
     <>
       <Heading title="Customers" sub="Know the rider. Respect the boundaries.">
@@ -52,7 +57,7 @@ export function Customers({
           {customers
             .filter(([, tickets]) =>
               tickets.some((t) =>
-                [t.customer, t.cs_id, t.vin_no]
+                [t.customer, t.cs_id, t.vin_no, t.support_code]
                   .join(" ")
                   .toLowerCase()
                   .includes(query.toLowerCase()),
@@ -71,7 +76,7 @@ export function Customers({
                     ? "Needs verification"
                     : preview
                       ? "Signed-in rider"
-                      : first.ref}
+                      : first.vin_no || first.ref}
                 </small>
               </button>
             ))}
@@ -90,7 +95,7 @@ export function Customers({
               sub={
                 sample
                   ? "CUS-004821 · English / Tamil · Customer since Aug 2026"
-                  : (current.cs_id ?? current.ref)
+                  : (current.vin_no ?? current.support_code ?? current.ref)
               }
             >
               <Pill>
@@ -98,7 +103,9 @@ export function Customers({
                   ? "Needs verification"
                   : sample
                     ? "Verified owner"
-                    : "Signed-in rider"}
+                    : current.vin_no
+                      ? "Vehicle customer"
+                      : "Signed-in rider"}
               </Pill>{" "}
               <button onClick={() => open(current.id)}>
                 Open current ticket ↗
@@ -166,17 +173,20 @@ export function Customers({
                   <p>App 2.4.1 · Android 15 · Cached at 9:42 AM</p>
                 )}
               </Card>
-              <Card title="Mobile console">
-                <Pill>Unavailable</Pill>
-                <p>
-                  {sample
-                    ? "App 2.4.1 · Android 15"
-                    : "No mobile session available"}
-                </p>
-                <small>
-                  Live diagnostics unavailable. Conversations remain available.
-                </small>
-              </Card>
+              {access.includes("Mobile") && (
+                <Card title="Mobile console">
+                  <Pill>Unavailable</Pill>
+                  <p>
+                    {sample
+                      ? "App 2.4.1 · Android 15"
+                      : "No mobile session available"}
+                  </p>
+                  <small>
+                    Live diagnostics unavailable. Conversations remain
+                    available.
+                  </small>
+                </Card>
+              )}
             </div>
             <Card title="Previous issues">
               {history.map((t) => (

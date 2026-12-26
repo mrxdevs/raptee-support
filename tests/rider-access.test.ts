@@ -6,6 +6,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import {
   acknowledge,
+  editMessage,
   createCase,
   history,
   list,
@@ -84,7 +85,7 @@ test("OTP to general chat, then add a VIN without losing the general chat", asyn
   assert.equal(data.devices[0].vin_no, "VIN7");
   assert.equal(data.items.length, 2);
   assert.equal(data.items[0].customer, "Test Rider");
-  assert.equal(data.items[1].customer, "Test Rider");
+  assert.equal(data.items[1].customer, "Rider · 0007");
   assert.equal(
     data.items.find((i: { id: string }) => i.id === id).vin_no,
     null,
@@ -166,7 +167,7 @@ test("verified riders use phone-scoped device access even without a DMS lead", a
   assert.notEqual((await webRiderAfterOtp("+910000000002")).sub, web.sub);
 });
 
-test("general, shared and multiple VIN histories stay private across login and revocation", async (t) => {
+test("authorized riders share just their VIN history until revocation", async (t) => {
   const saved = process.env;
   process.env = {
     ...saved,
@@ -218,12 +219,15 @@ test("general, shared and multiple VIN histories stay private across login and r
   const v1 = await createCase(a, "Bike", "One", randomUUID(), "VIN1");
   const v2 = await createCase(a, "Bike", "Two", randomUUID(), "VIN2");
   const shared = await createCase(b, "Bike", "Private", randomUUID(), "VIN1");
-  assert.notEqual(v1, shared);
+  assert.equal(v1, shared);
   assert.equal((await list(a)).length, 3);
   assert.equal((await list(b))[0].user_type, "secondary");
-  assert.equal((await history(agent, v1, 0)).item.cs_id, a.cs_id);
-  assert.equal((await history(agent, v1, 0, true)).item.customer_phone, phone);
-  assert.equal((await history(agent, shared, 0, true)).item.customer_phone, other);
+  assert.equal((await history(agent, v1, 0)).item.cs_id, b.cs_id);
+  assert.equal((await history(agent, v1, 0, true)).item.customer_phone, other);
+  assert.equal(
+    (await history(agent, shared, 0, true)).item.customer_phone,
+    other,
+  );
   assert.equal((await history(a, v1, 0, true)).item.customer_phone, undefined);
   assert.equal((await history(agent, v1, 0)).item.customer_phone, undefined);
   assert.ok((await list(agent)).every((row) => !("customer_phone" in row)));
@@ -232,16 +236,26 @@ test("general, shared and multiple VIN histories stay private across login and r
     ["Two"],
   );
   assert.equal((await history(a, general, 0)).messages.length, 2);
-  await assert.rejects(history(b, v1, 0), { status: 404 });
+  assert.deepEqual(
+    (await history(b, v1, 0)).messages.map((m) => m.body),
+    ["One", "Private"],
+  );
+  await assert.rejects(history(b, general, 0), { status: 404 });
+  await assert.rejects(history(b, v2, 0), { status: 404 });
   await assert.rejects(createCase(b, "Bike", "bad", randomUUID(), "VIN2"), {
     status: 403,
   });
   const first = (await history(a, v1, 0)).messages[0].id;
+  await assert.rejects(editMessage(b, v1, first, "Other phone"), {
+    status: 409,
+  });
+  await send(agent, v1, "Internal only", true, randomUUID());
+  assert.equal((await history(b, v1, 0)).messages.length, 2);
   await assert.rejects(send(a, v2, "bad", false, randomUUID(), first), {
     status: 400,
   });
   await acknowledge(agent, v2, [first], true);
-  assert.equal((await list(agent)).find((i) => i.id === v1)?.unread, 1);
+  assert.equal((await list(agent)).find((i) => i.id === v1)?.unread, 2);
 
   const next = createRequire(import.meta.url)("next/headers");
   const jar = new Map<string, string>();
@@ -272,7 +286,7 @@ test("general, shared and multiple VIN histories stay private across login and r
     status: 404,
   });
   await assert.rejects(transition(revoked, v1, "close", 1), { status: 404 });
-  assert.equal((await history(agent, v1, 0)).item.user_type, null);
+  assert.equal((await history(agent, v1, 0)).item.user_type, "secondary");
   assert.equal(
     (
       await (
@@ -283,7 +297,7 @@ test("general, shared and multiple VIN histories stay private across login and r
   );
 });
 
-test("profile refresh names prior messages and quotes without changing another rider on the VIN", async (t) => {
+test("VIN owner labels apply to messages and quotes for both riders", async (t) => {
   const saved = process.env;
   process.env = {
     ...saved,
@@ -327,17 +341,17 @@ test("profile refresh names prior messages and quotes without changing another r
     sub: "agent:test",
   };
   const first = (await history(agent, id, 0)).messages[0];
-  assert.equal(first.author, "Rider · 0081");
+  assert.equal(first.author, "Vehicle · SHARED");
   await send(agent, id, "Answer", false, randomUUID(), first.id);
   name = "  Asha   Rao ";
   const b = await webRiderAfterOtp(other);
-  assert.equal(b.name, "Other Rider");
+  assert.equal(b.name, "Rider · 0082");
   const store = await db();
   await store.query(
     "UPDATE customers SET device_refresh_at=NULL WHERE cs_id=$1",
     [r.cs_id],
   );
-  assert.equal((await webRiderAfterOtp(phone)).name, "Asha Rao");
+  assert.equal((await webRiderAfterOtp(phone)).name, "Rider · 0081");
   assert.equal(
     (await list(agent)).find((t) => t.id === id)?.customer,
     "Asha Rao",
@@ -347,7 +361,7 @@ test("profile refresh names prior messages and quotes without changing another r
   assert.equal(chat.messages[0].author, "Asha Rao");
   assert.equal(chat.messages[1].quote?.author, "Asha Rao");
   assert.equal(chat.messages[1].author, "Agent");
-  await assert.rejects(history(b, id, 0), { status: 404 });
+  assert.equal((await history(b, id, 0)).item.customer, "Asha Rao");
 });
 
 test("background sync updates historical riders once without another login and preserves names on failure", async (t) => {
@@ -374,7 +388,10 @@ test("background sync updates historical riders once without another login and p
       new TextEncoder().encode(process.env.JWT_SECRET),
     );
     if (payload.source === "web")
-      return Response.json({ status: "success", devices: [] });
+      return Response.json({
+        status: "success",
+        devices: [{ phone, vin_no: "SYNC", user_type: "secondary" }],
+      });
     if (
       payload.phoneNumber !== phone ||
       payload.source !== "support" ||
@@ -389,7 +406,7 @@ test("background sync updates historical riders once without another login and p
       devices: [
         {
           phone: called === 1 ? phone : "+910000000099",
-          vin_no: "SHARED",
+          vin_no: "SYNC",
           user_type: "secondary",
           cust_name: called === 1 ? " Ravi K " : "Wrong Rider",
         },
@@ -397,7 +414,7 @@ test("background sync updates historical riders once without another login and p
     });
   });
   const rider = await webRiderAfterOtp(phone);
-  const id = await createCase(rider, "Support", "Hi", randomUUID());
+  const id = await createCase(rider, "Support", "Hi", randomUUID(), "SYNC");
   const due = () =>
     store.query("UPDATE customers SET device_refresh_at=NULL WHERE cs_id=$1", [
       rider.cs_id,
@@ -417,7 +434,7 @@ test("background sync updates historical riders once without another login and p
   assert.equal((await list(rider))[0].customer, "Ravi K");
 });
 
-test("legacy labels require an exact DMS row ID and verified phone and never grant history access", async (t) => {
+test("legacy general chats never inherit vehicle names or grant history access", async (t) => {
   const saved = process.env;
   process.env = {
     ...saved,
@@ -469,9 +486,93 @@ test("legacy labels require an exact DMS row ID and verified phone and never gra
   await syncRiderNames();
   assert.equal(
     (await history(agent, id, 0)).messages[0].author,
-    "Verified Name",
+    "Rider · 0098",
   );
   assert.equal((await history(agent, other, 0)).item.customer, "Rider · 0098");
   assert.equal((await history(agent, id, 0, true)).item.customer_phone, null);
   await assert.rejects(history(rider, id, 0), { status: 404 });
+});
+
+test("changing access from #20 to #179 cannot rename #20 or general support", async (t) => {
+  const store = await memoryDatabase();
+  const saved = process.env;
+  process.env = {
+    ...saved,
+    AUTH_MODE: "preview",
+    PREVIEW_DATA_DIR: "memory://",
+    DATABASE_URL: "",
+    JWT_SECRET: "j".repeat(40),
+    SESSION_SECRET: "s".repeat(40),
+  };
+  t.after(() => {
+    process.env = saved;
+  });
+  const phone = "+910000000020";
+  const bike20 = {
+    phone,
+    vin_no: "BIKE20",
+    user_type: "S",
+    cust_name: "Dinesh",
+  };
+  const bike179 = {
+    phone,
+    vin_no: "BIKE179",
+    user_type: "P",
+    cust_name: "Sunil",
+  };
+  let devices = [bike20];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ status: "success", devices }),
+  );
+  const a = await webRiderAfterOtp(phone);
+  const agent = {
+    role: "agent" as const,
+    sub: "staff:test",
+    tenant: "raptee",
+    name: "Staff",
+  };
+  const id = await createCase(
+    a,
+    "Vehicle",
+    "Old message",
+    randomUUID(),
+    "BIKE20",
+  );
+  const general = await createCase(a, "Help", "Private", randomUUID());
+  devices = [bike179];
+  const b = await webRiderAfterOtp(phone);
+  await assert.rejects(history(b, id, 0), { status: 404 });
+  assert.equal((await history(agent, id, 0)).item.customer, "Dinesh");
+  assert.equal((await history(b, general, 0)).item.customer, "Rider · 0020");
+  const next = await createCase(
+    b,
+    "Vehicle",
+    "New message",
+    randomUUID(),
+    "BIKE179",
+  );
+  assert.equal((await history(agent, next, 0)).item.customer, "Sunil");
+  devices = [bike20, bike179];
+  const both = await webRiderAfterOtp(phone);
+  // An older deployment created a separate case per phone for the same VIN.
+  const old = randomUUID();
+  await store.query(
+    "INSERT INTO cases(id,tenant,request_key,rider,customer,subject,channel,vin_no) VALUES($1,'raptee',$2,'old-rider','Old label','Help','Web chat','BIKE20')",
+    [old, randomUUID()],
+  );
+  await send(agent, old, "Earlier thread", false, randomUUID());
+  assert.deepEqual(
+    (await history(both, id, 0)).messages.map((m) => m.body),
+    ["Old message", "Earlier thread"],
+  );
+  assert.equal(
+    (await list(both)).filter((row) => row.vin_no === "BIKE20").length,
+    1,
+  );
+  assert.equal((await history(both, id, 0)).item.customer, "Dinesh");
+  devices = [{ ...bike20, user_type: "revoked" }];
+  assert.deepEqual(
+    (await list(await webRiderAfterOtp(phone))).map((row) => row.id),
+    [general],
+  );
 });

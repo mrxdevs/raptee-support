@@ -1,3 +1,4 @@
+import { MentionText } from "../Mentions";
 import { useState } from "react";
 import type { Ticket, Message } from "../../chat/types";
 import { Card, Heading, Pill, Tabs, Table } from "./Layout";
@@ -108,7 +109,13 @@ export function Tickets({
                       {m.kind === "note" ? "Private note added" : "Message"} ·{" "}
                       {m.author}
                     </strong>
-                    <p>{m.body}</p>
+                    <p>
+                      {m.kind === "rider" ? (
+                        m.body
+                      ) : (
+                        <MentionText text={m.body} />
+                      )}
+                    </p>
                   </li>
                 ))}
               {tab === "Internal notes" &&

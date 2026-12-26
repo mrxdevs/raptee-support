@@ -7,7 +7,7 @@ const g = globalThis as typeof globalThis & {
 };
 const bus = (g.rapteeEvents ??= new EventEmitter());
 bus.setMaxListeners(0);
-type Notice = { tenant: string; rider: string };
+type Notice = { tenant: string; rider: string; vin?: string };
 function topic(tenant: string, rider?: string) {
   return JSON.stringify([tenant, rider ?? null]);
 }
@@ -22,7 +22,9 @@ export function deliver(payload: string) {
     )
       return;
     bus.emit(topic(n.tenant), event);
-    bus.emit(topic(n.tenant, n.rider), event);
+    if (typeof n.vin === "string" && n.vin)
+      bus.emit(JSON.stringify([n.tenant, "vin", n.vin]), event);
+    else bus.emit(topic(n.tenant, n.rider), event);
   } catch {
     /* A malformed notification cannot invalidate a conversation. */
   }
@@ -53,8 +55,12 @@ export async function subscribe(
   }
   await g.rapteeListener;
   const key = topic(a.tenant, a.role === "rider" ? a.sub : undefined);
-  bus.on(key, refresh);
+  const keys = [key];
+  if (a.role === "rider")
+    for (const d of a.devices ?? [])
+      keys.push(JSON.stringify([a.tenant, "vin", d.vin_no]));
+  for (const channel of keys) bus.on(channel, refresh);
   return () => {
-    bus.off(key, refresh);
+    for (const channel of keys) bus.off(channel, refresh);
   };
 }

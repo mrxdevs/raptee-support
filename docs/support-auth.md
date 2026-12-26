@@ -31,7 +31,12 @@ expiry only for their signed role. The app continues to use a bearer token.
 
 ## Chat contract
 
-GET /api/conversations returns one entry per rider and optional VIN with latest, unread,
+One shared timeline covers every case for a VIN in a tenant. Current primary and secondary riders see the full public history and attachments, even from before their access began. Agents alone can see notes. The earliest reference anchors the merged timeline. Sender IDs still control edits. The agent call action targets the most recent verified rider who wrote to the thread.
+
+DMS cust_name is cached by VIN in vehicle_owners. Missing or conflicting names keep the last known name for that VIN, or a vehicle label until a verified name arrives. Phone-wide device_name is ignored. General chat stays private per verified rider and displays only the last four digits to identify the rider in the header. Empty grants allow general support. An unverifiable DMS response blocks access.
+
+
+GET /api/conversations returns one entry per accessible VIN and a private general thread if present with latest, unread,
 total_unread and pending (incoming message IDs for delivery acknowledgments).
 For riders, append `?include=devices` to receive `{items, devices}` including
 motorcycles with no messages yet. Use the returned case id even when earlier

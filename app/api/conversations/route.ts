@@ -14,6 +14,10 @@ export const GET = (req: Request) =>
         .int()
         .min(0)
         .parse(new URL(req.url).searchParams.get("offset") || 0),
+      z
+        .enum(["All", "Mine", "Unassigned"])
+        .parse(params.get("filter") ?? "All"),
+      params.get("code") ?? "",
     );
     return a.role === "rider" && params.get("include") === "devices"
       ? { items: rows, devices: a.devices ?? [] }

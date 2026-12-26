@@ -1,5 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
+import {
+  roles,
+  defaults,
+  permissions,
+  type Permission,
+  type StaffRole,
+} from "../chat/roles";
+import type { Actor } from "../chat/types";
 import { api } from "./api";
 export function SupportLogin({ agent }: { agent: boolean }) {
   const [target, setTarget] = useState(""),
@@ -88,14 +96,73 @@ export function SupportLogin({ agent }: { agent: boolean }) {
   );
 }
 type Directory = {
-  agents: { name: string; email: string; admin: boolean; active: boolean }[];
+  agents: {
+    name: string;
+    email: string;
+    admin: boolean;
+    active: boolean;
+    staff_role: StaffRole;
+    permissions: Permission[];
+  }[];
   domains: { domain: string }[];
 };
-export function ManageAgents() {
+function AccessFields({
+  actor,
+  editing,
+}: {
+  actor: Actor;
+  editing: Directory["agents"][number] | null;
+}) {
+  const [role, setRole] = useState<StaffRole>(
+    editing?.staff_role ?? "Support Agent",
+  );
+  const allowed = permissions.filter(
+    (p) =>
+      actor.admin || (p !== "Add agents" && actor.permissions?.includes(p)),
+  );
+  return (
+    <>
+      <label>
+        Role
+        <select
+          name="staff_role"
+          value={role}
+          onChange={(e) => setRole(e.target.value as StaffRole)}
+        >
+          {roles
+            .filter((r) => actor.admin || (r !== "Admin" && r !== "Mini Admin"))
+            .map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+        </select>
+      </label>
+      <fieldset className="access-options" key={role}>
+        <legend>Access</legend>
+        {allowed.map((p) => (
+          <label key={p}>
+            <input
+              type="checkbox"
+              name="permissions"
+              value={p}
+              disabled={role === "Admin"}
+              defaultChecked={(editing?.staff_role === role
+                ? editing.permissions
+                : defaults[role]
+              ).includes(p)}
+            />
+            {p}
+          </label>
+        ))}
+      </fieldset>
+    </>
+  );
+}
+export function ManageAgents({ actor }: { actor: Actor }) {
   const [data, setData] = useState<Directory>(),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [status, setStatus] = useState(""),
+    [formKey, setFormKey] = useState(0),
     [search, setSearch] = useState(""),
     [editing, setEditing] = useState<Directory["agents"][number] | null>(null);
   async function update(body?: object, form?: HTMLFormElement) {
@@ -108,8 +175,9 @@ export function ManageAgents() {
       setData(directory);
       if (body) {
         form?.reset();
+        setFormKey((k) => k + 1);
         setEditing(null);
-        setStatus("Access updated.");
+        setStatus(actor.admin ? "Access updated." : "Agent added.");
       }
     } catch (e) {
       setError((e as Error).message);
@@ -137,70 +205,99 @@ export function ManageAgents() {
       {!data ? (
         busy && <p>Loading team…</p>
       ) : (
-        <div className="access-grid">
-          <section>
-            <h2>
-              Support team <span>{data.agents.length}</span>
-            </h2>
-            <input
-              type="search"
-              aria-label="Search team"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name or email"
-            />
-            {filtered?.map((a) => {
-              const allowed =
-                a.admin ||
-                data.domains.some((d) => d.domain === a.email.split("@")[1]);
-              return (
-                <div className="member" key={a.email}>
-                  <div className="member-info">
-                    <b>{a.name}</b>
-                    <small>{a.email}</small>
+        <div className={"access-grid" + (actor.admin ? "" : " add-only")}>
+          {actor.admin && (
+            <section>
+              <input
+                type="search"
+                aria-label="Search team"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by name or email"
+              />
+              {[true, false].map((active) => {
+                const group =
+                  filtered?.filter((a) => a.active === active) ?? [];
+                return (
+                  <div key={String(active)} className="team-group">
+                    <h2>
+                      {active ? "Support team" : "Inactive users"}{" "}
+                      <span>{group.length}</span>
+                    </h2>
+                    {!group.length && (
+                      <p>
+                        {search
+                          ? "No matching agents."
+                          : active
+                            ? "No active agents."
+                            : "No inactive users."}
+                      </p>
+                    )}
+                    {group.map((a) => {
+                      const allowed =
+                        a.admin ||
+                        data.domains.some(
+                          (d) => d.domain === a.email.split("@")[1],
+                        );
+                      return (
+                        <div className="member" key={a.email}>
+                          <div className="member-info">
+                            <b>{a.name}</b>
+                            <small>{a.email}</small>
+                            <small>
+                              {a.staff_role} ·{" "}
+                              {a.permissions.join(", ") || "Chat only"}
+                            </small>
+                          </div>
+                          <span
+                            className={
+                              "access-chip " +
+                              (!a.active || !allowed ? "off" : "")
+                            }
+                          >
+                            {!a.active
+                              ? "Disabled"
+                              : allowed
+                                ? "Active"
+                                : "Domain blocked"}
+                          </span>
+                          {actor.email !== a.email && (
+                            <div>
+                              <button
+                                disabled={busy}
+                                onClick={() => setEditing(a)}
+                              >
+                                Edit
+                              </button>{" "}
+                              <button
+                                disabled={busy}
+                                onClick={() => {
+                                  if (
+                                    !a.active ||
+                                    confirm(
+                                      "Disable access for " + a.email + "?",
+                                    )
+                                  )
+                                    void update({ ...a, active: !a.active });
+                                }}
+                              >
+                                {a.active ? "Disable" : "Enable"}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                  <span
-                    className={
-                      "access-chip " + (!a.active || !allowed ? "off" : "")
-                    }
-                  >
-                    {a.admin
-                      ? "Administrator"
-                      : !a.active
-                        ? "Disabled"
-                        : allowed
-                          ? "Active"
-                          : "Domain blocked"}
-                  </span>
-                  {!a.admin && (
-                    <div>
-                      <button disabled={busy} onClick={() => setEditing(a)}>
-                        Edit
-                      </button>{" "}
-                      <button
-                        disabled={busy}
-                        onClick={() => {
-                          if (
-                            !a.active ||
-                            confirm("Disable access for " + a.email + "?")
-                          )
-                            void update({ ...a, active: !a.active });
-                        }}
-                      >
-                        {a.active ? "Disable" : "Enable"}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {!filtered?.length && <p>No matching agents.</p>}
-          </section>
+                );
+              })}
+            </section>
+          )}
           <div className="access-side">
             <section>
               <h2>{editing ? "Edit agent" : "Add agent"}</h2>
               <form
-                key={editing?.email ?? "new"}
+                key={editing?.email ?? formKey}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const f = e.currentTarget;
@@ -218,7 +315,14 @@ export function ManageAgents() {
                     return;
                   }
                   void update(
-                    { ...values, active: editing?.active ?? true },
+                    {
+                      ...values,
+                      permissions:
+                        values.staff_role === "Admin"
+                          ? permissions
+                          : new FormData(f).getAll("permissions"),
+                      active: editing?.active ?? true,
+                    },
                     f,
                   );
                 }}
@@ -244,6 +348,7 @@ export function ManageAgents() {
                     placeholder="name@raptee.com"
                   />
                 </label>
+                <AccessFields actor={actor} editing={editing} />
                 <button className="primary" disabled={busy}>
                   {editing ? "Save changes" : "Add agent"}
                 </button>
@@ -254,45 +359,47 @@ export function ManageAgents() {
                 )}
               </form>
             </section>
-            <section>
-              <h2>Allowed domains</h2>
-              {data.domains.map(({ domain }) => (
-                <div className="member" key={domain}>
-                  <b>{domain}</b>
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      if (
-                        confirm(
-                          "Remove " +
-                            domain +
-                            "? Agents on this domain will lose access.",
+            {actor.admin && (
+              <section>
+                <h2>Allowed domains</h2>
+                {data.domains.map(({ domain }) => (
+                  <div className="member" key={domain}>
+                    <b>{domain}</b>
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        if (
+                          confirm(
+                            "Remove " +
+                              domain +
+                              "? Agents on this domain will lose access.",
+                          )
                         )
-                      )
-                        void update({ domain, active: false });
-                    }}
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const f = e.currentTarget;
-                  void update(
-                    { domain: new FormData(f).get("domain"), active: true },
-                    f,
-                  );
-                }}
-              >
-                <label>
-                  Email domain
-                  <input name="domain" required placeholder="company.com" />
-                </label>
-                <button disabled={busy}>Add domain</button>
-              </form>
-            </section>
+                          void update({ domain, active: false });
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = e.currentTarget;
+                    void update(
+                      { domain: new FormData(f).get("domain"), active: true },
+                      f,
+                    );
+                  }}
+                >
+                  <label>
+                    Email domain
+                    <input name="domain" required placeholder="company.com" />
+                  </label>
+                  <button disabled={busy}>Add domain</button>
+                </form>
+              </section>
+            )}
           </div>
         </div>
       )}

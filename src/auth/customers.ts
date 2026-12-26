@@ -1,12 +1,11 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { SignJWT } from "jose";
-import { db } from "../db";
+import { db, type Query } from "../db";
 import type { Device } from "../chat/types";
 import { ApiError } from "../chat/service";
 
-// Accept only the authenticated phone's device rows. Never pick a random
-// vehicle owner when different devices report conflicting customer names.
+// A DMS customer name belongs to one vehicle, never to the phone's entire account.
 export function customerName(devices: { cust_name?: string | null }[]) {
   const names = new Set(
     devices
@@ -19,27 +18,20 @@ export function customerName(devices: { cust_name?: string | null }[]) {
   return names.size === 1 ? [...names][0].slice(0, 120) : null;
 }
 
-export async function riderName(
-  id: string,
-  phone: string,
-  name: string | null,
+async function rememberOwners(
+  q: Query,
+  devices: Awaited<ReturnType<typeof checkDeviceAccess>>,
 ) {
-  const store = await db();
-  if (name) {
-    await store.query(
-      `UPDATE customers SET device_name=$2, device_refresh_at=now()+interval '30 minutes'
-      WHERE cs_id=$1 AND (device_name IS DISTINCT FROM $2 OR device_refresh_at IS NULL OR device_refresh_at<=now())`,
-      [id, name],
+  for (const vin of [...new Set(devices.map((d) => d.vin_no))].sort()) {
+    const name = customerName(devices.filter((d) => d.vin_no === vin));
+    if (!name) continue;
+    await q.query(
+      `INSERT INTO vehicle_owners(tenant,vin_no,customer) SELECT 'raptee',$1,$2 WHERE NOT EXISTS (SELECT 1 FROM vehicle_owners WHERE tenant='raptee' AND vin_no=$1 AND customer=$2)
+       ON CONFLICT(tenant,vin_no) DO UPDATE SET customer=excluded.customer
+       WHERE vehicle_owners.customer IS DISTINCT FROM excluded.customer`,
+      [vin, name],
     );
-    return name;
   }
-  return (
-    (
-      await store.query("SELECT device_name FROM customers WHERE cs_id=$1", [
-        id,
-      ])
-    ).rows[0]?.device_name || "Rider · " + phone.slice(-4)
-  );
 }
 
 export async function checkDeviceAccess(token: string, phone: string) {
@@ -77,7 +69,7 @@ export async function checkDeviceAccess(token: string, phone: string) {
   const devices = access.data.devices.filter((d) => d.phone === phone);
   if (access.data.devices.length && !devices.length) throw unauthorized;
 
-  return devices;
+  return devices.filter((d) => /^(primary|secondary|p|s)$/i.test(d.user_type));
 }
 
 function syncToken(identifier: string, key: string) {
@@ -92,59 +84,6 @@ function syncToken(identifier: string, key: string) {
     .sign(new TextEncoder().encode(key));
 }
 
-// Older web sessions used dms:<rowid>. Only link their display label, never
-// membership, access grants, rider subjects, VINs or message timelines.
-async function syncLegacyLabels(key: string) {
-  const store = await db();
-  const { rows } = await store.query<{ cs_id: string; identifier: string }>(`
-    SELECT c.cs_id,i.identifier FROM customers c
-    JOIN customer_identities i ON i.cs_id=c.cs_id AND i.provider='phone' AND i.verified_at IS NOT NULL
-    WHERE c.device_name IS NOT NULL AND (c.legacy_check_at IS NULL OR c.legacy_check_at<=now())
-    AND EXISTS (SELECT 1 FROM cases t WHERE t.tenant='raptee' AND t.cs_id IS NULL
-      AND t.name_customer_id IS NULL AND t.rider ~ '^dms:[0-9]+$' AND t.customer='Rider · '||right(i.identifier,4))
-    ORDER BY c.legacy_check_at NULLS FIRST LIMIT 10`);
-  for (const { cs_id, identifier } of rows) {
-    if (!/^\+[1-9]\d{7,14}$/.test(identifier)) continue;
-    const claim = await store.query(
-      `UPDATE customers SET legacy_check_at=now()+interval '15 minutes'
-      WHERE cs_id=$1 AND (legacy_check_at IS NULL OR legacy_check_at<=now()) RETURNING cs_id`,
-      [cs_id],
-    );
-    if (!claim.rows.length) continue;
-    try {
-      const response = await fetch(
-        "https://dinobackend.catalystappsail.in/api/v1/user/profile",
-        {
-          headers: {
-            Authorization: "Bearer " + (await syncToken(identifier, key)),
-          },
-          cache: "no-store",
-          redirect: "error",
-          signal: AbortSignal.timeout(7000),
-        },
-      );
-      if (!response.ok) throw Error();
-      const profile = z
-        .object({
-          status: z.literal("success"),
-          data: z.object({
-            phone: z.literal(identifier),
-            rowid: z.string().regex(/^\d+$/),
-          }),
-        })
-        .parse(await response.json());
-      const updated = await store.query(
-        `UPDATE cases SET name_customer_id=$1 WHERE tenant='raptee'
-        AND cs_id IS NULL AND name_customer_id IS NULL AND rider=$2 AND customer=$3 RETURNING id`,
-        [cs_id, "dms:" + profile.data.rowid, "Rider · " + identifier.slice(-4)],
-      );
-      console.info("Legacy name sync", { matched: updated.rows.length });
-    } catch {
-      console.warn("Legacy name sync could not verify profile");
-    }
-  }
-}
-
 export async function syncRiderNames() {
   const key = process.env.JWT_SECRET;
   if (!key || key.length < 32) throw Error("DMS signing unavailable");
@@ -154,7 +93,7 @@ export async function syncRiderNames() {
     `SELECT c.cs_id, i.identifier FROM customers c
      JOIN customer_identities i ON i.cs_id=c.cs_id AND i.provider='phone' AND i.verified_at IS NOT NULL
      WHERE (c.device_refresh_at IS NULL OR c.device_refresh_at<=now())
-       AND EXISTS (SELECT 1 FROM cases t WHERE t.cs_id=c.cs_id AND t.tenant='raptee' AND t.rider=c.cs_id::text)
+       AND EXISTS (SELECT 1 FROM cases t WHERE t.tenant='raptee' AND t.vin_no IS NOT NULL AND (t.cs_id=c.cs_id OR EXISTS (SELECT 1 FROM customer_assets ca WHERE ca.cs_id=c.cs_id AND ca.vin_no=t.vin_no)))
      ORDER BY c.device_refresh_at NULLS FIRST, c.cs_id LIMIT 10`,
   );
   let synced = 0;
@@ -171,20 +110,17 @@ export async function syncRiderNames() {
     try {
       const token = await syncToken(identifier, key);
       const devices = await checkDeviceAccess(token, identifier);
-      const name = customerName(devices);
-      if (!name)
-        console.warn(
-          "Device name sync",
-          devices.length ? "missing or conflicting cust_name" : "no devices",
+      await store.tx(async (q) => {
+        const result = await q.query(
+          `UPDATE customers SET device_refresh_at=now()+interval '30 minutes'
+           WHERE cs_id=$1 AND device_refresh_at=$2::timestamptz RETURNING cs_id`,
+          [cs_id, claim.rows[0].lease],
         );
-      // Do not overwrite a more recent interactive refresh.
-      const result = await store.query(
-        `UPDATE customers SET device_name=coalesce($2,device_name),
-        device_refresh_at=now()+interval '30 minutes' WHERE cs_id=$1 AND device_refresh_at=$3::timestamptz
-        RETURNING cs_id`,
-        [cs_id, name, claim.rows[0].lease],
-      );
-      if (name && result.rows.length) synced++;
+        if (result.rows.length) {
+          await rememberOwners(q, devices);
+          synced++;
+        }
+      });
     } catch (error) {
       console.warn(
         "Device name sync failed",
@@ -194,7 +130,7 @@ export async function syncRiderNames() {
   }
   if (rows.length)
     console.info("Device name sync", { selected: rows.length, synced });
-  await syncLegacyLabels(key);
+
   return synced;
 }
 
@@ -215,6 +151,7 @@ export async function resolveCustomer(
   phone: string,
   devices: Device[],
   expectedId?: string,
+  rows: Awaited<ReturnType<typeof checkDeviceAccess>> = [],
 ) {
   return (await db()).tx(async (q) => {
     await q.query("SELECT pg_advisory_xact_lock(741208,hashtext($1))", [phone]);
@@ -270,6 +207,7 @@ export async function resolveCustomer(
           [id, d.vin_no, d.user_type],
         );
     }
+    await rememberOwners(q, rows);
     return id;
   });
 }

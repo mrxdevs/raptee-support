@@ -8,7 +8,9 @@ import {
   type Pin,
 } from "../chat/content";
 import type { Ticket } from "../chat/types";
+import { VoicePlayer } from "./VoicePlayer";
 import { LocationMap } from "./LocationMap";
+import { MentionText } from "./Mentions";
 
 function usePlaceName(point: Pin | null, visible = true) {
   const [match, setMatch] = useState({ key: "", label: "" });
@@ -65,6 +67,9 @@ function MapPreview({ point, message }: { point: Pin; message: string }) {
   }, []);
 
   const { lat, lng } = point;
+  const [place, ...address] = title.split(",").map((part) => part.trim());
+  const maps =
+    "https://www.google.com/maps/search/?api=1&query=" + lat + "%2C" + lng;
   useEffect(() => {
     if (!visible) return;
     const ctrl = new AbortController();
@@ -119,7 +124,19 @@ function MapPreview({ point, message }: { point: Pin; message: string }) {
       ) : (
         <div className="map-pin" aria-hidden="true" />
       )}
-      <strong>{title}</strong>
+      <a
+        className="place-link"
+        href={maps}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={title + " · Open in Google Maps"}
+        aria-label={title + " · Open in Google Maps"}
+      >
+        <strong>{place}</strong>
+        <span>
+          {address.join(", ") || lat.toFixed(5) + ", " + lng.toFixed(5)}
+        </span>
+      </a>
       {src && title.startsWith("Near ") && (
         <small>
           <a
@@ -131,15 +148,6 @@ function MapPreview({ point, message }: { point: Pin; message: string }) {
           </a>
         </small>
       )}
-      <a
-        target="_blank"
-        rel="noopener noreferrer"
-        href={
-          "https://www.google.com/maps/search/?api=1&query=" + lat + "%2C" + lng
-        }
-      >
-        Open in Google Maps ↗
-      </a>
     </div>
   );
 }
@@ -147,12 +155,12 @@ function MapPreview({ point, message }: { point: Pin; message: string }) {
 export function ChatMedia({
   content: c,
   message,
+  agent,
 }: {
   content: Content;
   message: string;
+  agent?: boolean;
 }) {
-  const playback = useRef<HTMLAudioElement>(null);
-  const [speed, setSpeed] = useState(1);
   const [index, setIndex] = useState(0),
     dialog = useRef<HTMLDialogElement>(null);
   const url = (id: string, preview = false) =>
@@ -230,40 +238,11 @@ export function ChatMedia({
           src={url(id)}
         />
       ) : (
-        <div className="voice">
-          {c.type === "audio" && c.source !== "file" && (
-            <img loading="lazy" alt="Audio waveform" src={url(id, true)} />
-          )}
-          <audio
-            aria-label={
-              c.type === "audio" && c.source === "recording"
-                ? "Voice note"
-                : "Audio"
-            }
-            ref={playback}
-            controls
-            preload="metadata"
-            src={url(id)}
-            onPlay={(e) =>
-              document.querySelectorAll("audio").forEach((other) => {
-                if (other !== e.currentTarget) other.pause();
-              })
-            }
-          />
-          <button
-            type="button"
-            aria-label="Change playback speed"
-            onClick={() => {
-              const value = speed === 1 ? 1.5 : 1;
-              if (playback.current) playback.current.playbackRate = value;
-              setSpeed(value);
-            }}
-          >
-            {speed}×
-          </button>
-        </div>
+        <VoicePlayer src={url(id)} waveform={url(id, true)} />
       )}
-      {c.caption && <div>{c.caption}</div>}
+      {c.caption && (
+        <div>{agent ? <MentionText text={c.caption} /> : c.caption}</div>
+      )}
     </div>
   );
 }
@@ -350,6 +329,7 @@ export function useMediaDraft(item: Ticket) {
   const [status, setStatus] = useState(""),
     [problem, setProblem] = useState(""),
     [menu, setMenu] = useState(false);
+  const [mic, setMic] = useState<MediaStream | null>(null);
   const [recording, setRecording] = useState(false),
     [elapsed, setElapsed] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null),
@@ -392,6 +372,7 @@ export function useMediaDraft(item: Ticket) {
     if (r && r.state !== "inactive") r.stop();
     r?.stream.getTracks().forEach((t) => t.stop());
     recorder.current = null;
+    setMic(null);
   }
   function release() {
     generation.current++;
@@ -464,6 +445,7 @@ export function useMediaDraft(item: Ticket) {
         r.stream.getTracks().forEach((t) => t.stop());
         if (current !== generation.current) return;
         setRecording(false);
+        setMic(null);
         add(
           [new File(chunks, "voice", { type: r.mimeType.split(";")[0] })],
           "audio",
@@ -471,6 +453,7 @@ export function useMediaDraft(item: Ticket) {
         );
       };
       r.start();
+      setMic(stream);
     } catch {
       stream?.getTracks().forEach((t) => t.stop());
       if (current === generation.current) {
@@ -610,13 +593,24 @@ export function useMediaDraft(item: Ticket) {
         <input hidden aria-label="Select attachment" type="file" ref={picker} />
         {mode && (
           <div className="attachment-draft">
-            <div>
-              <b>{item.vin_no || "General support"}</b> ·{" "}
-              {mode === "location" ? "One-time location" : "Attachment preview"}{" "}
-              <button type="button" onClick={clear} disabled={busy && !status}>
-                Cancel
-              </button>
-            </div>
+            {(mode === "location" || recording || status || !files.length) && (
+              <div>
+                <b>
+                  {mode === "location"
+                    ? "Share location"
+                    : recording
+                      ? "Recording voice note"
+                      : "Attachments"}
+                </b>
+                <button
+                  type="button"
+                  onClick={clear}
+                  disabled={busy && !status}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
             {mode === "location" ? (
               <>
                 <div className="pin-actions">
@@ -645,23 +639,36 @@ export function useMediaDraft(item: Ticket) {
             ) : (
               <>
                 {recording ? (
-                  <button type="button" onClick={stop}>
-                    Stop recording · {Math.floor(elapsed / 60)}:
-                    {String(elapsed % 60).padStart(2, "0")}
-                  </button>
+                  <div className="recording-row">
+                    {mic ? (
+                      <LiveWave stream={mic} />
+                    ) : (
+                      <small>Waiting for microphone…</small>
+                    )}
+                    <button type="button" onClick={stop}>
+                      Stop recording · {Math.floor(elapsed / 60)}:
+                      {String(elapsed % 60).padStart(2, "0")}
+                    </button>
+                  </div>
                 ) : (
-                  <div className="draft-files">
-                    {files.map((f) => (
+                  <div
+                    className={"draft-files draft-" + mode}
+                    aria-label="Attachment previews"
+                  >
+                    {files.map((f, index) => (
                       <div key={f.url}>
                         {mode === "photo" ? (
                           <img src={f.url} alt="Photo preview" />
                         ) : mode === "video" ? (
                           <video playsInline controls src={f.url} />
                         ) : (
-                          <audio controls src={f.url} />
+                          <VoicePlayer src={f.url} />
                         )}
                         <button
                           type="button"
+                          className="remove-preview"
+                          aria-label={"Remove " + mode + " " + (index + 1)}
+                          title={"Remove " + f.file.name}
                           disabled={busy}
                           onClick={() => {
                             if (files.length === 1) return clear();
@@ -671,7 +678,7 @@ export function useMediaDraft(item: Ticket) {
                             setProblem("");
                           }}
                         >
-                          Remove · {(f.file.size / 1e6).toFixed(1)} MB
+                          ×
                         </button>
                       </div>
                     ))}
@@ -680,9 +687,12 @@ export function useMediaDraft(item: Ticket) {
                       <button
                         type="button"
                         disabled={busy}
+                        className="add-preview"
+                        aria-label={"Choose " + mode}
+                        title={"Choose " + mode}
                         onClick={() => choose(mode)}
                       >
-                        Choose {mode}
+                        +
                       </button>
                     )}
                   </div>
@@ -690,7 +700,7 @@ export function useMediaDraft(item: Ticket) {
               </>
             )}
             {status && <small role="status">{status}</small>}
-            <small>
+            <small className="retention-hint">
               Sent attachments and pins are kept indefinitely by default.
             </small>
           </div>
@@ -780,4 +790,54 @@ export function useMediaDraft(item: Ticket) {
       setMenu(!menu);
     },
   };
+}
+
+function LiveWave({ stream }: { stream: MediaStream }) {
+  const [levels, setLevels] = useState(() => Array<number>(42).fill(2));
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let context: AudioContext | undefined, timer: number | undefined;
+    try {
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 2048;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const data = new Float32Array(analyser.fftSize);
+      void context.resume().catch(() => setFailed(true));
+      timer = window.setInterval(() => {
+        analyser.getFloatTimeDomainData(data);
+        let sum = 0;
+        for (const sample of data) sum += sample * sample;
+        const height = 2 + Math.min(30, Math.sqrt(sum / data.length) * 155);
+        setLevels((old) => [...old.slice(1), height]);
+      }, 65);
+    } catch {
+      setFailed(true);
+    }
+    return () => {
+      window.clearInterval(timer);
+      void context?.close();
+    };
+  }, [stream]);
+  if (failed) return <small>Audio meter unavailable</small>;
+  return (
+    <svg
+      aria-label="Live microphone level"
+      role="img"
+      viewBox="0 0 210 34"
+      preserveAspectRatio="none"
+    >
+      {levels.map((h, i) => (
+        <rect
+          key={i}
+          x={i * 5}
+          y={(34 - h) / 2}
+          width="3"
+          height={h}
+          rx="1.5"
+          fill={h >= 32 ? "#bb4c28" : "#00868a"}
+        />
+      ))}
+    </svg>
+  );
 }

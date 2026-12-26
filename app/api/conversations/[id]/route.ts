@@ -4,6 +4,11 @@ import { actor } from "@/src/auth/session";
 import { handle, sameOrigin } from "@/src/auth/http";
 import {
   acknowledge,
+  editMessage,
+  assignAgents,
+  endSession,
+  requestFeedback,
+  submitFeedback,
   history,
   send,
   transition,
@@ -34,6 +39,18 @@ export const POST = (req: Request, ctx: Ctx) =>
       id = z.uuid().parse((await ctx.params).id);
     const cmd = z
       .discriminatedUnion("type", [
+        z.object({
+          type: z.literal("edit"),
+          messageId: z.uuid(),
+          body: z.string().trim().min(1).max(4000),
+        }),
+        z.object({ type: z.literal("request-feedback"), sessionId: z.uuid() }),
+        z.object({
+          type: z.literal("submit-feedback"),
+          sessionId: z.uuid(),
+          rating: z.number().int().min(1).max(5),
+          comment: z.string().max(100).default(""),
+        }),
         z
           .object({
             type: z.literal("message"),
@@ -47,7 +64,13 @@ export const POST = (req: Request, ctx: Ctx) =>
           ids: z.array(z.uuid()).min(1).max(100),
           read: z.boolean(),
         }),
+        z.object({
+          type: z.literal("assign"),
+          ids: z.array(z.string().min(1).max(256)).max(100),
+          version: z.number().int().positive(),
+        }),
         z.object({ type: z.literal("typing"), typing: z.boolean() }),
+        z.object({ type: z.literal("end-session"), sessionId: z.uuid() }),
         z.object({
           type: z.literal("transition"),
           action: z.enum(["claim", "resolve", "close", "reopen"]),
@@ -65,9 +88,18 @@ export const POST = (req: Request, ctx: Ctx) =>
         cmd.replyTo,
         cmd.content,
       );
+    else if (cmd.type === "edit")
+      await editMessage(a, id, cmd.messageId, cmd.body);
+    else if (cmd.type === "request-feedback")
+      await requestFeedback(a, id, cmd.sessionId);
+    else if (cmd.type === "submit-feedback")
+      await submitFeedback(a, id, cmd.sessionId, cmd.rating, cmd.comment);
     else if (cmd.type === "receipt")
       await acknowledge(a, id, cmd.ids, cmd.read);
     else if (cmd.type === "typing") await typing(a, id, cmd.typing);
+    else if (cmd.type === "end-session") await endSession(a, id, cmd.sessionId);
+    else if (cmd.type === "assign")
+      await assignAgents(a, id, cmd.ids, cmd.version);
     else await transition(a, id, cmd.action, cmd.version);
     return { ok: true };
   });

@@ -1,21 +1,31 @@
+import { contextAllowed, type Permission } from "../chat/roles";
 import { useState } from "react";
 import type { Ticket } from "../chat/types";
 
 export default function CustomerContext({
   ticket,
+  access,
   preview,
   onDraft,
   onActivity,
 }: {
   ticket: Ticket;
+  access: readonly Permission[];
   preview: boolean;
   onDraft: (text: string) => void;
   onActivity: () => void;
 }) {
-  const [tab, setTab] = useState("IoT"),
+  const [tab, setTab] = useState("Profile"),
     [source, setSource] = useState(false);
+  const [copied, setCopied] = useState(false);
   const charging = ticket.category === "Charging";
   const rows: Record<string, string[][]> = {
+    Profile: [
+      [ticket.vin_no ? "Vehicle customer" : "Rider", ticket.customer],
+      ...(ticket.support_code ? [["Support ID", ticket.support_code]] : []),
+      ["Channel", ticket.channel],
+      ["Chat", ticket.vin_no ? "Shared by VIN" : "Private support"],
+    ],
     IoT: preview
       ? [
           ["Charger", "Connected"],
@@ -41,12 +51,6 @@ export default function CustomerContext({
       ["Ticket", ticket.ref],
       ["Status", ticket.status],
     ],
-    Profile: [
-      ["Name", ticket.customer],
-      ...(ticket.cs_id ? [["Support ID", ticket.cs_id]] : []),
-      ["Channel", ticket.channel],
-      ["Account", "Signed-in rider"],
-    ],
   };
   const titles: Record<string, string> = {
     IoT: "Vehicle telemetry",
@@ -62,37 +66,49 @@ export default function CustomerContext({
         <button onClick={() => setTab("Profile")}>Open profile ↗</button>
       </div>
       <div className="context-identity">
-        <strong>{ticket.customer}</strong>
-        {ticket.customer_phone ? (
-          <a className="customer-phone" href={`tel:${ticket.customer_phone}`}>
-            {ticket.customer_phone}
-          </a>
-        ) : (
-          <small className="customer-phone">Phone unavailable</small>
-        )}
-        <span>
-          ✓{" "}
-          {preview
-            ? "Identity & vehicle ownership verified"
-            : "Signed-in rider"}
-        </span>
-        <small>
-          {preview
-            ? "Customer since Aug 2026 · Chennai · Sample"
-            : ticket.vin_no
-              ? [
-                  ticket.vin_no,
-                  ticket.user_type || "Access no longer listed",
-                ].join(" · ")
-              : "General support"}
-        </small>
+        <div className="rider-contact">
+          <b aria-hidden="true">
+            {ticket.customer
+              .trim()
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((n) => n[0])
+              .join("")
+              .toUpperCase()}
+          </b>
+          <div>
+            <strong>{ticket.customer}</strong>
+            {ticket.customer_phone ? (
+              <a
+                className="customer-phone"
+                href={`tel:${ticket.customer_phone}`}
+              >
+                {ticket.vin_no ? "Last rider · " : ""}
+                {ticket.customer_phone}
+              </a>
+            ) : (
+              <small>Phone unavailable</small>
+            )}
+          </div>
+        </div>
+        <div className="rider-vehicle">
+          <span>
+            {ticket.vin_no ? "Shared vehicle chat" : "✓ Signed-in rider"}
+          </span>
+          {ticket.vin_no && (
+            <small>{ticket.user_type || "Access no longer listed"}</small>
+          )}
+        </div>
+        <small>{ticket.vin_no || "General support"}</small>
       </div>
       <div className="context-tabs" role="group" aria-label="Customer context">
-        {Object.keys(rows).map((t) => (
-          <button key={t} onClick={() => setTab(t)} aria-pressed={t === tab}>
-            {t}
-          </button>
-        ))}
+        {Object.keys(rows)
+          .filter((t) => contextAllowed(t, access))
+          .map((t) => (
+            <button key={t} onClick={() => setTab(t)} aria-pressed={t === tab}>
+              {t}
+            </button>
+          ))}
       </div>
       <div className="context-data">
         <h4 className={tab === "IoT" ? "sr" : ""}>{titles[tab]}</h4>
@@ -130,7 +146,24 @@ export default function CustomerContext({
         {rows[tab].map(([k, v]) => (
           <div key={k} className="context-row">
             <span>{k}</span>
-            <span className={k === "Fault status" ? "fault" : ""}>{v}</span>
+            {k === "Support ID" ? (
+              <button
+                className="support-code"
+                title="Copy Support ID"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(v);
+                    setCopied(true);
+                  } catch {
+                    window.prompt("Copy Support ID", v);
+                  }
+                }}
+              >
+                {v} <small>{copied ? "Copied" : "Copy"}</small>
+              </button>
+            ) : (
+              <span className={k === "Fault status" ? "fault" : ""}>{v}</span>
+            )}
           </div>
         ))}
         {tab === "IoT" && preview && (

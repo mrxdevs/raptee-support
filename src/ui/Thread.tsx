@@ -8,6 +8,11 @@ import {
 } from "react";
 import type { Message, Ticket, Role, TypingNotice } from "../chat/types";
 import { ChatMedia, useMediaDraft } from "./ChatMedia";
+import { MessageInfo } from "./MessageInfo";
+import { SessionClock } from "./ChatSessions";
+import { FeedbackCard, FeedbackTemplate } from "./Feedback";
+import { AssignAgents } from "./AssignAgents";
+import { MentionText, useAgentMentions } from "./Mentions";
 import { api } from "./api";
 import {
   dayLabel,
@@ -49,6 +54,10 @@ export function Thread({
     [error, setError] = useState(""),
     [quick, setQuick] = useState(false);
   const [quote, setQuote] = useState<Message | null>(null);
+  const [infoId, setInfoId] = useState("");
+  const info = infoId && messages.find((m) => m.id === infoId);
+  const hold = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(hold.current), [item.id]);
   const swipe = useRef<{ x: number; y: number; pointer: number } | null>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingActive = useRef(false);
@@ -102,6 +111,7 @@ export function Thread({
   function resetSwipe(e: React.PointerEvent<HTMLDivElement>) {
     const start = swipe.current;
     if (start?.pointer !== e.pointerId) return;
+    window.clearTimeout(hold.current);
     swipe.current = null;
     const el = e.currentTarget;
     el.style.removeProperty("--swipe-x");
@@ -146,6 +156,11 @@ export function Thread({
     typers = typing.filter(
       (entry) => entry.case_id === item.id && entry.role !== role,
     );
+  function editBody(text: string) {
+    setDrafts((current) => ({ ...current, [mode]: text }));
+    updateTyping(text);
+  }
+  const mentions = useAgentMentions(input, staff && !busy, body, editBody);
   // Older browsers need explicit sizing on draft edits and width changes.
   useLayoutEffect(() => {
     const el = input.current;
@@ -172,7 +187,9 @@ export function Thread({
   useEffect(() => {
     if (!item.id || !log.current) return;
     const incoming = messages.filter(
-      (m) => m.kind === (staff ? "rider" : "agent") && !m.read_at,
+      (m) =>
+        m.kind === (staff ? "rider" : "agent") &&
+        (staff ? !m.recipients?.some((p) => p.self && p.read_at) : !m.read_at),
     );
     if (!incoming.length) return;
     const pending = new Set(incoming.map((m) => m.id));
@@ -189,7 +206,11 @@ export function Thread({
           .catch(() => {});
     }
     ack(
-      incoming.filter((m) => !m.delivered_at).map((m) => m.id),
+      incoming
+        .filter((m) =>
+          staff ? !m.recipients?.some((p) => p.self) : !m.delivered_at,
+        )
+        .map((m) => m.id),
       false,
     );
     // Opening a thread at its latest bubble reads through earlier messages, even
@@ -291,18 +312,36 @@ export function Thread({
   }
   return (
     <>
+      {info && (
+        <MessageInfo
+          key={info.id}
+          message={info}
+          customer={item.customer}
+          caseId={item.id}
+          feedback={!!item.feedback?.some((f) => f.message_id === info.id)}
+          close={() => setInfoId("")}
+          refresh={refresh}
+        />
+      )}
       <div id="heading">
         {!staff ? (
-          <div className="section-title">
-            <h2>
-              {messages.findLast((m) => m.kind === "agent")?.author ||
-                item.owner ||
-                "Raptee.HV support"}{" "}
-              {item.unread ? (
-                <span className="unread">{item.unread}</span>
-              ) : null}
-            </h2>
-          </div>
+          <>
+            <div className="section-title">
+              <h2>
+                {messages.findLast((m) => m.kind === "agent")?.author ||
+                  item.owner ||
+                  "Raptee.HV support"}{" "}
+                {item.unread ? (
+                  <span className="unread">{item.unread}</span>
+                ) : null}
+              </h2>
+            </div>
+            <div className="sub">
+              {item.vin_no
+                ? `${item.customer ? item.customer + " · " : ""}Shared with all riders who have access to this vehicle`
+                : "General support · Private to your account"}
+            </div>
+          </>
         ) : (
           <>
             {" "}
@@ -311,6 +350,7 @@ export function Thread({
             </button>
             <div className="section-title">
               <h2>{staff ? item.customer : item.subject}</h2>
+              {staff && <AssignAgents item={item} refresh={refresh} />}
               <span className="chip">{item.status}</span>
               <button className="context-open" onClick={details}>
                 Details
@@ -327,20 +367,28 @@ export function Thread({
                   <a
                     className="call-rider"
                     href={`tel:${item.customer_phone}`}
-                    aria-label={`Call ${item.customer} at ${item.customer_phone}`}
-                    title={item.customer_phone}
+                    aria-label={`Call last rider at ${item.customer_phone}`}
+                    title={`Call last rider · ${item.customer_phone}`}
                   >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
                       <path d="M5 3h4l2 5-3 2a16 16 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2C10 21 3 14 3 5a2 2 0 0 1 2-2Z" />
                     </svg>
                     Call
                   </a>
                 ) : (
-                  <button disabled title="No verified phone number">Call</button>
+                  <button disabled title="No verified phone number">
+                    Call
+                  </button>
                 )}
-                <button onClick={activity}>
-                  {item.owner || "Unassigned"} ↗
-                </button>
                 <button onClick={activity}>Ticket & activity</button>
                 {["New", "In progress"].includes(item.status) && (
                   <button
@@ -355,6 +403,11 @@ export function Thread({
                       : "Propose resolution"}
                   </button>
                 )}
+                <SessionClock
+                  key={item.active_session?.id ?? "idle"}
+                  item={item}
+                  refresh={refresh}
+                />
               </div>
             )}
           </>
@@ -367,6 +420,7 @@ export function Thread({
             !index ||
             new Date(messages[index - 1].created_at).toDateString() !==
               date.toDateString();
+          const feedback = item.feedback?.find((f) => f.message_id === m.id);
           const own = m.mine,
             parent =
               m.quote ??
@@ -388,6 +442,18 @@ export function Thread({
                   (staff && m.kind === "agent" && !own ? "teammate" : m.kind) +
                   (own ? " outgoing" : "")
                 }
+                onContextMenu={(e) => {
+                  if (
+                    m.kind === "note" ||
+                    (e.target as HTMLElement).closest(
+                      "button,input,textarea,a,video,audio",
+                    )
+                  )
+                    return;
+                  e.preventDefault();
+                  window.clearTimeout(hold.current);
+                  setInfoId(m.id);
+                }}
                 onPointerDown={(e) => {
                   if (
                     swipe.current ||
@@ -395,10 +461,14 @@ export function Thread({
                     e.button !== 0 ||
                     m.kind === "note" ||
                     (e.target as HTMLElement).closest(
-                      "button,a,audio,video,input",
+                      "button,a,audio,video,input,textarea,.feedback-card",
                     )
                   )
                     return;
+                  hold.current = window.setTimeout(() => {
+                    swipe.current = null;
+                    setInfoId(m.id);
+                  }, 550);
                   swipe.current = {
                     x: e.clientX,
                     y: e.clientY,
@@ -409,6 +479,9 @@ export function Thread({
                 onPointerMove={(e) => {
                   const start = swipe.current;
                   if (start?.pointer !== e.pointerId) return;
+                  if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8)
+                    window.clearTimeout(hold.current);
+                  else return;
                   const x = swipeOffset(
                     own,
                     e.clientX - start.x,
@@ -437,7 +510,7 @@ export function Thread({
                   !own && (
                     <div className="by">
                       {m.author}
-                      {m.kind === "agent" && " · Agent"}
+                      {staff && m.kind === "agent" && " · Agent"}
                     </div>
                   )
                 )}
@@ -453,18 +526,40 @@ export function Thread({
                       }
                     >
                       <b>{parent.mine ? "You" : parent.author}</b>
-                      {parent.body.slice(0, 140)}
+                      {parent.kind === "agent" ? (
+                        <MentionText text={parent.body.slice(0, 140)} />
+                      ) : (
+                        parent.body.slice(0, 140)
+                      )}
                     </button>
                   )}
-                  {m.expired ? (
+                  {feedback ? (
+                    <FeedbackCard
+                      feedback={feedback}
+                      staff={staff}
+                      caseId={item.id}
+                      refresh={refresh}
+                    />
+                  ) : m.expired ? (
                     "Attachment expired"
                   ) : m.content ? (
-                    <ChatMedia content={m.content} message={m.id} />
+                    <ChatMedia
+                      content={m.content}
+                      message={m.id}
+                      agent={m.kind === "agent"}
+                    />
+                  ) : m.kind !== "rider" ? (
+                    <MentionText text={m.body} />
                   ) : (
                     m.body
                   )}
                 </div>
                 <div className="time">
+                  {m.edited_at && (
+                    <span title={new Date(m.edited_at).toLocaleString()}>
+                      Edited{" "}
+                    </span>
+                  )}
                   <time
                     dateTime={date.toISOString()}
                     title={date.toLocaleString()}
@@ -474,6 +569,17 @@ export function Thread({
                       minute: "2-digit",
                     })}
                   </time>
+                  {m.kind !== "note" && (
+                    <button
+                      className="message-details"
+                      type="button"
+                      aria-label="Message info"
+                      title="Message info"
+                      onClick={() => setInfoId(m.id)}
+                    >
+                      •••
+                    </button>
+                  )}
                   {own && (
                     <span
                       className={"ticks " + state}
@@ -481,17 +587,7 @@ export function Thread({
                       title={state}
                     >
                       {m.delivered_at ? "✓✓" : "✓"}
-                      <span className="receipt-text">{state}</span>
                     </span>
-                  )}
-                  {m.kind !== "note" && (
-                    <button
-                      className="reply-link"
-                      type="button"
-                      onClick={() => reply(m)}
-                    >
-                      ↩ Reply
-                    </button>
                   )}
                 </div>
               </div>
@@ -501,11 +597,17 @@ export function Thread({
         <div ref={end} />
       </div>
       <form id="composer" onSubmit={submit}>
+        {mentions.menu}
         <div className="typing-status" role="status">
           {typers.length > 0 && (
             <>
-              <span className="typing-dots" aria-hidden="true"><i /><i /><i /></span>
-              <span>{typers.map((entry) => entry.name).join(", ")}{" "}
+              <span className="typing-dots" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              <span>
+                {typers.map((entry) => entry.name).join(", ")}{" "}
                 {typers.length > 1 ? "are typing…" : "is typing…"}
               </span>
             </>
@@ -542,7 +644,11 @@ export function Thread({
               ×
             </button>
             <b>{quote.mine ? "You" : quote.author}</b>
-            {quote.body.slice(0, 120)}
+            {quote.kind === "agent" ? (
+              <MentionText text={quote.body.slice(0, 120)} />
+            ) : (
+              quote.body.slice(0, 120)
+            )}
           </div>
         )}
         {!note && media.controls(busy)}
@@ -606,6 +712,17 @@ export function Thread({
             rows={1}
             ref={input}
             aria-label="Message"
+            aria-autocomplete={staff ? "list" : undefined}
+            aria-controls={mentions.menu ? "agent-options" : undefined}
+            aria-activedescendant={
+              mentions.active >= 0 ? "mention-" + mentions.active : undefined
+            }
+            onBlur={mentions.close}
+            onClick={(e) => mentions.track(e.currentTarget)}
+            onKeyUp={(e) => {
+              if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+                mentions.track(e.currentTarget);
+            }}
             hidden={!note && media.mode === "location"}
             maxLength={!note && media.mode ? 500 : 4000}
             disabled={busy}
@@ -614,11 +731,14 @@ export function Thread({
                 ? "Write a private team note…"
                 : media.mode
                   ? "Add a caption…"
-                  : "Write a message…"
+                  : staff
+                    ? "Write a message or @mention an agent…"
+                    : "Write a message…"
             }
             value={body}
             title="Enter to send · Shift+Enter for a new line"
             onKeyDown={(e) => {
+              if (mentions.keyDown(e)) return;
               if (
                 e.key !== "Enter" ||
                 e.shiftKey ||
@@ -633,8 +753,8 @@ export function Thread({
               if (!e.repeat) e.currentTarget.form?.requestSubmit();
             }}
             onChange={(e) => {
-              setDrafts({ ...drafts, [mode]: e.target.value });
-              updateTyping(e.target.value);
+              editBody(e.currentTarget.value);
+              mentions.track(e.currentTarget);
             }}
           />
           {!note && !media.mode && !body.trim() ? (
@@ -693,6 +813,13 @@ export function Thread({
         </div>
         {quick && !note && (
           <div id="suggestions">
+            {staff && (
+              <FeedbackTemplate
+                item={item}
+                refresh={refresh}
+                close={() => setQuick(false)}
+              />
+            )}
             {[
               "Could you share the message on your display?",
               "Thank you. I’ll check with the service team.",

@@ -82,7 +82,7 @@ export async function linkUploads(
     `UPDATE chat_uploads u SET message_id=$1 FROM cases t
  WHERE t.id=$2 AND u.id=ANY($3::uuid[]) AND u.sender=$4 AND u.workspace=$5 AND u.kind=$6
  AND u.ready AND u.message_id IS NULL AND u.created_at>now()-interval '24 hours'
- AND (u.case_id=t.id OR (u.case_id IS NULL AND t.rider=u.sender AND u.vin_no IS NOT DISTINCT FROM t.vin_no))
+ AND (u.case_id=t.id OR (u.case_id IS NULL AND (t.vin_no IS NOT NULL OR t.rider=u.sender) AND u.vin_no IS NOT DISTINCT FROM t.vin_no))
  RETURNING u.bytes`,
     [messageId, caseId, c.ids, a.sub, a.tenant, c.type],
   );

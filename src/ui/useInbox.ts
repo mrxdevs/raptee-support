@@ -38,7 +38,12 @@ export function scheduleSync(
   };
 }
 
-export function useInbox(selected: string | null, role: "agent" | "rider") {
+export function useInbox(
+  selected: string | null,
+  role: "agent" | "rider",
+  filter = "All",
+  code = "",
+) {
   const [items, setItems] = useState<Ticket[]>([]),
     [thread, setThread] = useState<{
       item: Ticket;
@@ -118,7 +123,12 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
         >(
           "conversations?offset=" +
             offset +
-            (role === "rider" ? "&include=devices" : ""),
+            (role === "rider"
+              ? "&include=devices"
+              : "&filter=" +
+                encodeURIComponent(filter) +
+                "&code=" +
+                encodeURIComponent(code)),
           "GET",
           undefined,
           controller.signal,
@@ -165,7 +175,7 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
       stop();
       controller.abort();
     };
-  }, [offset, listeners, role]);
+  }, [offset, listeners, role, filter, code]);
   const current =
     role === "rider"
       ? items.find((row) => (row.vin_no ?? "") === vin)
@@ -190,7 +200,15 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
           page = await api<{
             item: Ticket;
             messages: Message[];
-            receipts: Pick<Message, "id" | "delivered_at" | "read_at">[];
+            receipts: Pick<
+              Message,
+              | "id"
+              | "delivered_at"
+              | "read_at"
+              | "recipients"
+              | "body"
+              | "edited_at"
+            >[];
           }>(
             "conversations/" + id + "?after=" + cursor,
             "GET",
@@ -199,9 +217,19 @@ export function useInbox(selected: string | null, role: "agent" | "rider") {
           );
           if (page.receipts?.length) {
             const changed = new Map(page.receipts.map((r) => [r.id, r]));
-            messages = messages.map((m) =>
-              changed.has(m.id) ? { ...m, ...changed.get(m.id) } : m,
-            );
+            messages = messages.map((m) => {
+              const updated = changed.get(m.id),
+                parent = m.quote && changed.get(m.quote.id);
+              if (!updated && !parent) return m;
+              return {
+                ...m,
+                ...updated,
+                quote:
+                  parent && m.quote
+                    ? { ...m.quote, body: parent.body.slice(0, 140) }
+                    : m.quote,
+              };
+            });
           }
           messages = messages.concat(page.messages);
           const customer = page.item.customer;

@@ -1,0 +1,42 @@
+﻿Area,Resource or setting,Configuration or verification step,Evidence
+AWS resources,Amazon ECS,Cluster default  /  Express service raptee-support-staging Replica scheduling. One running target task at rollout completion.,Deployment record
+AWS resources,Service ARN,arn:aws:ecs:ap-south-1:730335440068:service/default/raptee-support-staging,Deployment record
+AWS resources,AWS CodeBuild,raptee-support-staging-image-build The build uses a release-specific buildspec override and Docker.,Deployment record
+AWS resources,S3 source bucket,raptee-support-stage-src-730335440068-20261216 Object key   raptee-support-staging.zip,Deployment record
+AWS resources,Previous source,before-compact-3a57eef7-1798112087.zip in the source bucket. This archive contains application source only.,Deployment record
+AWS resources,Amazon ECR,730335440068.dkr.ecr.ap-south-1.amazonaws.com/raptee-support-staging,Deployment record
+AWS resources,Image tag,compact-3a57eef7-1798112087  /  linux/amd64,Deployment record
+AWS resources,AWS CloudShell,"Operator session used to upload the archive, start CodeBuild and monitor the ECS deployment.",Deployment record
+Release,Build ID suffix,8f5c08d3-8b1b-4e60-9030-95b3f979145a,Deployment record
+Release,Deployment ID,lrDf3Cyaa4SNOlX7pqOHm   /   SUCCESSFUL,Deployment record
+Release,Image digest,sha256:6b1c738dee14d4584021df791675ea4ac7259922210facf044a9ea773e7ca9d1,Deployment record
+Release,Source SHA-256,3a57eef7c344c18d9712d3eb049a234761cd0a12945ab02fcce0ceb23a833064,Deployment record
+Container and data,Runtime,"Next.js 16.5.1 standalone build, Node.js 24 on Debian Bookworm slim. Runs as the node user with FFmpeg installed.",Release archive
+Container and data,Start command,node server.js   /   NODE_ENV=production   /   HOSTNAME=0.0.0.0 PORT=3000. The image includes public assets and Next.js static files.,Release archive
+Container and data,Database client,DATABASE_URL selects PostgreSQL. The pool allows up to 10 connections per process. A separate client listens on raptee_cases.,Release archive
+Container and data,RDS trust bundle,"Docker downloads the ap-south-1 RDS CA bundle to /app/rds.pem. The database host, engine version and TLS options need confirmation.",Release archive
+Container and data,Schema setup,"On database initialization, the app takes advisory lock 741206 and runs schema setup in a transaction. Tables cover cases, messages, chat sessions, session feedback, customers and uploads.",Release archive
+Container and data,Live chat,"HTTP writes trigger PostgreSQL notifications. GET /api/events serves server-sent events with a 20 s heartbeat, a 120 s stream lifetime and a 2 s reconnect hint.",Release archive
+Identity,Sign-in mode,AUTH_MODE=support. The unauthenticated session response reported support enabled and preview disabled.,Endpoint check
+Identity,Web sessions,SESSION_SECRET signs 8-hour session tokens. Cookies use Secure by default. PUBLIC_ORIGIN identifies the external origin for requests.,Release archive
+Identity,Staff email,"ZeptoMail SMTP uses ZEPTO_MAIL_SERVER, ZEPTO_MAIL_PORT (default 587), ZEPTO_MAIL_FROM, ZEPTO_MAIL_USERNAME and ZEPTO_MAIL_PASS.",Release archive
+Identity,Rider SMS,Quikberry uses QUIKBERRY_BASE_URL and QUIKBERRY_AUTH. The OTP endpoint returns a 120-second expiry.,Release archive
+Identity,Rider data,JWT_SECRET supports mobile identity integration. In support mode the name sync schedules another run 30 seconds after completion.,Release archive
+Media,AWS_REGION,The S3 client defaults to ap-south-1. UPLOAD_BUCKET and MEDIA_BUCKET must be distinct.,Release archive
+Media,Incoming uploads,Signed forms expire after 300 seconds and bind the byte length and SHA-256 checksum. The incoming object must have a version ID.,Release archive
+Media,GuardDuty,The application reads GuardDutyMalwareScanStatus and requires NO_THREATS_FOUND before accepting media.,Release archive
+Media,Limits,"Up to five photos at 10 MB each, one video up to 50 MB or one audio clip up to 10 MB. The combined limit is 50 MB.",Release archive
+Media,Processed files,The app uses FFmpeg and FFprobe for media processing. The clean/ prefix holds output files. The API supports byte-range playback.,Release archive
+Media,Metadata,MEDIA_CONTENT_KEY protects attachment and location metadata with AES-256-GCM. Preserve the key across releases.,Release archive
+Media,Retention,MEDIA_RETENTION_DAYS and LOCATION_RETENTION_DAYS default to no application expiry when unset or zero. Check bucket lifecycle rules separately.,Release archive
+Media,Maps,CHAT_MAPS=true enables the Amazon Location static map path. OpenStreetMap tiles are the fallback. The live flag was not inspected.,Release archive
+AWS checks,ECS and networking,"Check task revision, CPU, memory, launch type, desired count, scaling rules, VPC, subnets, security groups and health check path.",Unverified
+AWS checks,Database,"Match the configured host to the database inventory. Record engine, size, storage, Multi-AZ setting, backup retention and last restore test.",Unverified
+AWS checks,S3 and GuardDuty,"Identify the two media buckets. Confirm versioning, public access block, encryption, CORS, lifecycle rules and malware protection coverage.",Unverified
+AWS checks,IAM and secrets,"Record execution, task and build role names and secret references only. Verify where the database, session, media and provider keys are stored.",Unverified
+AWS checks,Observability,"Check CloudWatch log groups, retention, alarms, service error rates and target health. Record any alarms used for automatic rollback.",Unverified
+HTTP,https://ra-1d1fc958938e4fb4847749b5f4f6216d.ecs.ap-south-1.on.aws/,HTTP 200 agent,26 Dec 2026 11:06 IST
+HTTP,https://ra-1d1fc958938e4fb4847749b5f4f6216d.ecs.ap-south-1.on.aws/rider,HTTP 200 rider,26 Dec 2026 11:06 IST
+HTTP,https://ra-1d1fc958938e4fb4847749b5f4f6216d.ecs.ap-south-1.on.aws/widget,HTTP 200 widget,26 Dec 2026 11:06 IST
+HTTP,https://ra-1d1fc958938e4fb4847749b5f4f6216d.ecs.ap-south-1.on.aws/api/health,HTTP 200 ready,26 Dec 2026 11:06 IST
+HTTP,https://ra-1d1fc958938e4fb4847749b5f4f6216d.ecs.ap-south-1.on.aws/api/session,"HTTP 200 support enabled, preview disabled",26 Dec 2026 11:06 IST

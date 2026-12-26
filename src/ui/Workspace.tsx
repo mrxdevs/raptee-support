@@ -1,10 +1,14 @@
 "use client";
+import { canAdd, permissions } from "../chat/roles";
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import type { Actor, Role, Ticket } from "../chat/types";
 import { AgentNavigation, SectionPanel, type Section } from "./AgentPanels";
 import CustomerContext from "./CustomerContext";
 import { Thread } from "./Thread";
+import { SessionHistory } from "./ChatSessions";
+import { MentionText } from "./Mentions";
+import { inboxDate } from "./conversation";
 import { useInbox } from "./useInbox";
 import { api } from "./api";
 import { SupportLogin, ManageAgents } from "./SupportLogin";
@@ -67,7 +71,7 @@ export default function Workspace({
           {active?.role === "agent" && session?.preview && (
             <span className="ws-demo">Demo data</span>
           )}
-          {active?.admin && (
+          {active && canAdd(active) && (
             <button onClick={() => setSection("Administration")}>
               Manage access
             </button>
@@ -178,8 +182,26 @@ function Inbox({
       refresh,
       offset,
       setOffset,
-    } = useInbox(selected, actor.role),
+    } = useInbox(
+      selected,
+      actor.role,
+      section === "Inbox" ? tab : "All",
+      section === "Inbox" && /^C-\d{6,}$/i.test(search.trim())
+        ? search.trim().toUpperCase()
+        : "",
+    ),
     staff = actor.role === "agent";
+  useEffect(() => {
+    if (section !== "Inbox" || !thread || !staff) return;
+    if (
+      (tab === "Mine" && !thread.item.assignee_ids?.includes(actor.sub)) ||
+      (tab === "Unassigned" && thread.item.owner)
+    ) {
+      setSelected(null);
+      setMobile(false);
+      setModal(null);
+    }
+  }, [section, tab, thread, staff, actor.sub]);
   useEffect(() => {
     if (modal) dialog.current?.showModal();
     else dialog.current?.close();
@@ -221,11 +243,15 @@ function Inbox({
             <Thread
               key={vin}
               item={
-                current ?? {
+                (current && {
+                  ...current,
+                  feedback: thread?.item.feedback,
+                }) ?? {
                   vin_no: vin || null,
                   id: "",
                   ref: "",
-                  customer: "",
+                  customer:
+                    devices.find((d) => d.vin_no === vin)?.customer ?? "",
                   subject: "",
                   category: "",
                   channel: "",
@@ -254,11 +280,21 @@ function Inbox({
     );
   const visible = items.filter(
     (c) =>
-      (tab === "All" || (tab === "Mine" ? c.owner === actor.name : !c.owner)) &&
-      [c.ref, c.subject, c.customer, c.latest, c.vin_no, c.cs_id]
+      (tab === "All" ||
+        (tab === "Mine" ? c.assignee_ids?.includes(actor.sub) : !c.owner)) &&
+      [
+        c.ref,
+        c.subject,
+        c.customer,
+        c.latest,
+        c.vin_no,
+        c.cs_id,
+        c.support_code,
+        c.last_author,
+      ]
         .join(" ")
         .toLowerCase()
-        .includes(search.toLowerCase()),
+        .includes(search.trim().toLowerCase()),
   );
   async function action(type: string) {
     if (!thread || busy) return;
@@ -291,7 +327,9 @@ function Inbox({
         </span>
         <div>
           <b>{c.customer}</b>
-          <div className="verified">Signed-in rider</div>
+          <div className="verified">
+            {c.vin_no ? "Vehicle customer" : "Signed-in rider"}
+          </div>
         </div>
       </div>
 
@@ -362,6 +400,7 @@ function Inbox({
     staff ? (
       <CustomerContext
         key={c.id}
+        access={actor.permissions ?? permissions}
         ticket={c}
         preview={preview}
         onActivity={() => setModal("activity")}
@@ -395,11 +434,17 @@ function Inbox({
           staff && section !== "Inbox" ? "section-open" : "",
         ].join(" ")}
       >
-        {staff && <AgentNavigation section={section} choose={setSection} />}
+        {staff && (
+          <AgentNavigation
+            canManage={preview || canAdd(actor)}
+            section={section}
+            choose={setSection}
+          />
+        )}
         {section === "Administration" && !preview ? (
           <section className="section-page ws-page">
-            {actor.admin ? (
-              <ManageAgents />
+            {canAdd(actor) ? (
+              <ManageAgents actor={actor} />
             ) : (
               <p>Only administrators can manage access.</p>
             )}
@@ -408,6 +453,7 @@ function Inbox({
           staff &&
           section !== "Inbox" && (
             <SectionPanel
+              access={actor.permissions ?? permissions}
               key={section}
               section={section}
               items={items}
@@ -422,6 +468,7 @@ function Inbox({
               }}
               preview={preview}
               open={(id) => {
+                setTab("All");
                 setSelected(id);
                 setMobile(true);
                 setSection("Inbox");
@@ -446,7 +493,10 @@ function Inbox({
               placeholder="Search conversations"
               aria-label="Search conversations"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setOffset(0);
+                setSearch(e.target.value);
+              }}
             />
           </label>
           {staff && (
@@ -455,7 +505,10 @@ function Inbox({
                 <button
                   className={tab === t ? "active" : ""}
                   key={t}
-                  onClick={() => setTab(t)}
+                  onClick={() => {
+                    setTab(t);
+                    setOffset(0);
+                  }}
                 >
                   {t}
                 </button>
@@ -490,7 +543,7 @@ function Inbox({
                     ) : null}
                   </strong>
                   {c.cs_id && (
-                    <small className="preview-line">
+                    <small className="preview-line case-vin">
                       {c.vin_no || "General support"}
                     </small>
                   )}
@@ -509,17 +562,30 @@ function Inbox({
                         {c.last_delivered ? "✓✓" : "✓"}{" "}
                       </span>
                     )}
-                    {c.latest || c.subject}
+                    {c.last_kind && (
+                      <span className="preview-author">
+                        {c.last_kind === "rider"
+                          ? c.customer.split(/\s+/)[0] || "Rider"
+                          : c.last_author || "Agent"}
+                        :{" "}
+                      </span>
+                    )}
+                    {c.last_kind === "agent" && c.latest ? (
+                      <MentionText text={c.latest} />
+                    ) : (
+                      c.latest || c.subject
+                    )}
                   </small>
-                  <em>
-                    {c.last_time &&
-                      new Date(c.last_time).toLocaleString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}{" "}
-                    · {c.status}
+                  <em className="case-footer">
+                    <span>{c.status}</span>
+                    {c.last_time && (
+                      <time
+                        dateTime={c.last_time}
+                        title={new Date(c.last_time).toLocaleString()}
+                      >
+                        {inboxDate(new Date(c.last_time))}
+                      </time>
+                    )}
                   </em>
                 </span>
               </button>
@@ -590,19 +656,11 @@ function Inbox({
           {modal === "activity" && thread && (
             <>
               {ticketDetails(thread.item)}
-              <h3>Conversation activity</h3>
-              <ol className="activity-list">
-                {thread.messages.map((m) => (
-                  <li key={m.id}>
-                    <b>
-                      {m.author} ·{" "}
-                      {m.kind === "note" ? "Internal note" : "Message"}
-                    </b>
-                    <p>{m.body}</p>
-                    <small>{new Date(m.created_at).toLocaleString()}</small>
-                  </li>
-                ))}
-              </ol>
+              <SessionHistory
+                key={thread.item.id}
+                item={thread.item}
+                messages={thread.messages}
+              />
             </>
           )}
           {error && <p role="alert">{error}</p>}

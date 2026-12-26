@@ -9,7 +9,6 @@ import { Heading, Card } from "./sections/Layout";
 import type { Message, Ticket } from "../chat/types";
 
 const sections = [
-  "Overview",
   "Inbox",
   "Tickets",
   "Customers",
@@ -19,10 +18,10 @@ const sections = [
   "Integrations",
   "Voice support",
   "Proactive insights",
+  "Overview",
 ] as const;
 export type Section = (typeof sections)[number];
 const icons = [
-  "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   "M3 13l3-9h12l3 9v7H3z M3 13h5l2 3h4l2-3h5",
   "M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4z M15 8v1m0 3v1m0 3v1",
   "M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 20c0-8 16-8 16 0 M18 5q5 3 0 6 M20 15q2 1 2 5",
@@ -32,12 +31,15 @@ const icons = [
   "M3 8h17l-4-4 M21 16H4l4 4",
   "M3 14v-2a9 9 0 1 1 18 0v5q0 4-6 4 M3 12h4v6H3z M17 12h4v6h-4z",
   "M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z M10 21h4",
+  "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
 ];
 const navKey = "raptee.agent.navCollapsed";
 export function AgentNavigation({
   section,
   choose,
+  canManage,
 }: {
+  canManage: boolean;
   section: Section;
   choose: (s: Section) => void;
 }) {
@@ -63,9 +65,11 @@ export function AgentNavigation({
           value={section}
           onChange={(e) => choose(e.target.value as Section)}
         >
-          {sections.map((s) => (
-            <option key={s}>{s}</option>
-          ))}
+          {sections.map((s) =>
+            s === "Administration" && !canManage ? null : (
+              <option key={s}>{s}</option>
+            ),
+          )}
         </select>
       </label>
       <div className="nav-full">
@@ -103,37 +107,42 @@ export function AgentNavigation({
             </svg>
           </button>
         </div>
-        {sections.map((s, i) => (
-          <div key={s} className={i === 6 || i === 8 ? "nav-group" : undefined}>
-            {(i === 6 || i === 8) && (
-              <p className="meta-label">
-                {i === 6 ? "MANAGEMENT" : "EXTENSIONS"}
-              </p>
-            )}
-            <button
-              aria-label={s}
-              title={collapsed ? s : undefined}
-              className={section === s ? "chosen" : ""}
-              aria-current={section === s ? "page" : undefined}
-              onClick={() => choose(s)}
+        {sections.map((s, i) =>
+          s === "Administration" && !canManage ? null : (
+            <div
+              key={s}
+              className={i === 5 || i === 7 ? "nav-group" : undefined}
             >
-              <svg
-                aria-hidden="true"
-                width="17"
-                height="17"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+              {(i === 5 || i === 7) && (
+                <p className="meta-label">
+                  {i === 5 ? "MANAGEMENT" : "EXTENSIONS"}
+                </p>
+              )}
+              <button
+                aria-label={s}
+                title={collapsed ? s : undefined}
+                className={section === s ? "chosen" : ""}
+                aria-current={section === s ? "page" : undefined}
+                onClick={() => choose(s)}
               >
-                <path d={icons[i]} />
-              </svg>
-              <span>{s}</span>
-            </button>
-          </div>
-        ))}
+                <svg
+                  aria-hidden="true"
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d={icons[i]} />
+                </svg>
+                <span>{s}</span>
+              </button>
+            </div>
+          ),
+        )}
       </div>
     </nav>
   );
@@ -148,6 +157,7 @@ type PanelProps = {
   go: (s: Section) => void;
   insert: (s: string) => void;
   open: (id: string) => void;
+  access: readonly import("../chat/roles").Permission[];
   preview: boolean;
 };
 export function SectionPanel(props: PanelProps) {
@@ -165,7 +175,14 @@ export function SectionPanel(props: PanelProps) {
   let page;
   switch (section) {
     case "Customers":
-      page = <Customers items={items} open={open} preview={preview} />;
+      page = (
+        <Customers
+          access={props.access}
+          items={items}
+          open={open}
+          preview={preview}
+        />
+      );
       break;
     case "Tickets":
       page = (

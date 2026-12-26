@@ -3,7 +3,6 @@ import {
   customerName,
   resolveCustomer,
   registeredPhone,
-  riderName,
 } from "./customers";
 import { SignJWT, jwtVerify } from "jose";
 
@@ -58,20 +57,24 @@ async function resolveRider(
   const devices = await checkDeviceAccess(token, phone);
   const unique = new Map(devices.map((d) => [d.vin_no, d]));
   const grants = [...unique.values()].map(
-    ({ vin_no, user_type, model, reg_no }) => ({
-      vin_no,
-      user_type,
-      model: model ?? null,
-      reg_no: reg_no ?? null,
-    }),
+    ({ vin_no, user_type, model, reg_no }) => {
+      const customer = customerName(devices.filter((d) => d.vin_no === vin_no));
+      return {
+        vin_no,
+        user_type,
+        ...(customer ? { customer } : {}),
+        model: model ?? null,
+        reg_no: reg_no ?? null,
+      };
+    },
   );
-  const cs_id = await resolveCustomer(phone, grants, expectedId);
+  const cs_id = await resolveCustomer(phone, grants, expectedId, devices);
   const actor = {
     role: "rider" as const,
     tenant: "raptee",
     sub: cs_id,
     cs_id,
-    name: await riderName(cs_id, phone, customerName(devices)),
+    name: "Rider · " + phone.slice(-4),
     channel,
     devices: grants,
   };

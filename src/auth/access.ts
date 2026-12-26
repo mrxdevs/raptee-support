@@ -7,8 +7,15 @@ export function requireSupport() {
 export async function staff(email: string) {
   const r = await (
     await db()
-  ).query<{ admin: boolean; name: string; id: string; revision: number }>(
-    `SELECT id,revision,name,admin FROM support_agents WHERE email=$1 AND active AND (admin OR split_part(email,'@',2) IN (SELECT domain FROM support_domains))`,
+  ).query<{
+    staff_role: import("../chat/roles").StaffRole;
+    permissions: import("../chat/roles").Permission[];
+    admin: boolean;
+    name: string;
+    id: string;
+    revision: number;
+  }>(
+    `SELECT id,revision,name,admin,staff_role,permissions FROM support_agents WHERE email=$1 AND active AND (admin OR split_part(email,'@',2) IN (SELECT domain FROM support_domains))`,
     [email],
   );
   return r.rows[0];
