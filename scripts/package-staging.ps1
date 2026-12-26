@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Join-Path $PSScriptRoot '..')
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $log = "docs/deploy-$stamp.log"
@@ -9,8 +10,15 @@ function Write-ReleaseLog([string]$line) {
 }
 function Invoke-ReleaseStep([string]$exe, [string[]]$arguments) {
   Write-ReleaseLog "> $exe $arguments"
-  & $exe @arguments 2>&1 | Tee-Object -FilePath $log -Append
-  if ($LASTEXITCODE -ne 0) { throw "$exe exited with $LASTEXITCODE" }
+  $savedPreference = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    & $exe @arguments 2>&1 | ForEach-Object { "$_" | Tee-Object -FilePath $log -Append }
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $savedPreference
+  }
+  if ($exitCode -ne 0) { throw "$exe exited with $exitCode" }
 }
 try {
   Write-ReleaseLog 'Raptee Support | staging | ap-south-1 | local release preparation'
@@ -27,4 +35,6 @@ try {
   $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
   Write-ReleaseLog "READY $zip SHA256 $hash"
 } catch { Write-ReleaseLog "FAILED $_"; throw }
+
+
 
